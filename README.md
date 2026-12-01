@@ -58,7 +58,7 @@ The UI language is detected from your browser's language settings on first load 
 ## 📦 Getting Started
 
 ### Requirements
-* Node.js v18+
+* Node.js 22.13 or later in the 22.x series (CI uses Node.js 22)
 * A Chromium-based browser (Chrome/Edge) is recommended — MediaPipe Tasks Vision and the WebCodecs API used for offline analysis have the most complete support there.
 * A webcam, and (for calibration/typing sessions) HTTPS or `localhost` — browsers only grant camera access in secure contexts.
 

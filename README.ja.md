@@ -58,7 +58,7 @@ QRコードでスマホと直接ペアリングし、WebRTC経由でスマホの
 ## 📦 クイックスタート
 
 ### 動作要件
-* Node.js v18 以上
+* Node.js 22.13 以上の 22.x 系（CI は Node.js 22 を使用）
 * Chromium系ブラウザ（Chrome / Edge）を推奨。MediaPipe Tasks Vision とオフライン解析に用いる WebCodecs API のサポートが最も充実しています。
 * Webカメラ。キャリブレーション・タイピングセッションには HTTPS または `localhost` が必要です（ブラウザはセキュアコンテキストでのみカメラアクセスを許可します）。
 
