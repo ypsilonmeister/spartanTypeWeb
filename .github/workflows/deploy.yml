@@ -7,8 +7,9 @@ on:
     inputs:
       build_mode:
         description: >-
-          production = 通常の本番ビルド /
-          profile = 計測 + デバイスプローブ (probe.html) 入りビルド
+          production = 通常の本番ビルド (PWA キャッシュ有効) /
+          profile = 診断用ビルド (Service Worker が自己解除)。
+          解析計測とデバイスプローブ (probe.html) は両モードで利用可能。
         required: true
         default: production
         type: choice
@@ -37,15 +38,15 @@ jobs:
       - run: npm ci
 
       # push トリガー時 inputs.build_mode は空になるため、既定は常に通常ビルド。
-      # profile ビルドは Actions から手動で選んだときだけ走る
-      # (probe.html と解析計測が含まれる。docs/analysis-profiling.md 参照)。
+      # profile は手動選択時のみ。Service Worker が自己解除する (docs/analysis-profiling.md 参照)。
+      # probe.html と解析計測は両モードで利用できる。
       - name: Build
         run: |
           if [ "${{ inputs.build_mode }}" = "profile" ]; then
-            echo "::notice::Building in PROFILE mode (includes probe.html and analysis profiling)"
+            echo "::notice::Building in PROFILE mode (self-unregistering service worker)"
             npm run build:profile
           else
-            echo "::notice::Building in PRODUCTION mode"
+            echo "::notice::Building in PRODUCTION mode (PWA caching enabled)"
             npm run build
           fi
         env:
