@@ -33,8 +33,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: npm
+      - run: npm install --global npm@12.2.3
       - run: npm ci
 
       # push トリガー時 inputs.build_mode は空になるため、既定は常に通常ビルド。
