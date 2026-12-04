@@ -1,4 +1,4 @@
-import pako from 'pako';
+import { deflate, inflate } from 'pako';
 import { sdpToCompact, compactToSdp } from './compactSignaling';
 import type { CompactSignal } from './compactSignaling';
 
@@ -22,7 +22,7 @@ const ICE_SERVERS: RTCIceServer[] = [
 
 /** コンパクト表現を deflate 圧縮し、URL セーフな base64 にする (QR を小さく保つ)。 */
 export function encodeSignal(sig: CompactSignal): string {
-  const compressed = pako.deflate(JSON.stringify(sig));
+  const compressed = deflate(JSON.stringify(sig));
   let binary = '';
   for (let i = 0; i < compressed.length; i++) {
     binary += String.fromCharCode(compressed[i]);
@@ -38,7 +38,7 @@ export function decodeSignal(encoded: string): CompactSignal {
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
-  return JSON.parse(pako.inflate(bytes, { to: 'string' })) as CompactSignal;
+  return JSON.parse(inflate(bytes, { toText: true })) as CompactSignal;
 }
 
 /**
