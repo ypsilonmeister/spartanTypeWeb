@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { matchesCode } from '../../utils/keyMap';
+import { findKeysForCode } from '../../utils/keyMap';
 import type { KeyboardLayout } from '../../types/kle';
 import '../../styles/keyboard.css';
 
@@ -37,6 +37,8 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
     height: layout.height * unitSize,
   }), [layout.width, layout.height, unitSize]);
 
+  const activeKeys = new Set(activeKeyCode ? findKeysForCode(layout.keys, activeKeyCode) : []);
+
   return (
     <div className="virtual-keyboard" style={containerStyle}>
       {layout.keys.map((key, index) => {
@@ -45,7 +47,7 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({
         // Subtract gap to leave visual space between keys
         const width = key.w * unitSize - gap;
         const height = key.h * unitSize - gap;
-        const isActive = activeKeyCode ? matchesCode(key, activeKeyCode) : false;
+        const isActive = activeKeys.has(key);
         
         const isTarget =
           (targetKeyIndex !== null && targetKeyIndex !== undefined && index === targetKeyIndex) ||

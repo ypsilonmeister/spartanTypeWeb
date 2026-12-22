@@ -271,7 +271,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
     }
 
     handleKeyPressRef.current(code, keystrokeIndex);
-  }), []);
+  }, () => engineRef.current?.isSessionActive ?? false), []);
 
   // 60fps main thread Hand Tracker Loop is removed to guarantee zero-latency.
   // Video capture is downscaled through a canvas before MediaRecorder to keep long sessions lighter.

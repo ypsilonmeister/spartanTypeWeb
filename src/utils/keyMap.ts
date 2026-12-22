@@ -66,6 +66,24 @@ export function matchesCode(key: Pick<Key, 'label' | 'code'>, code: string): boo
 }
 
 /**
+ * Keys of a layout that stand for a physical code.
+ *
+ * KLE often leaves the spacebar unlabelled, but so are many other keys. An empty
+ * legend therefore counts as Space only when no key is identified by its code or
+ * label as such, and only for keys at least 2U wide.
+ */
+export function findKeysForCode<K extends Pick<Key, 'label' | 'code' | 'w'>>(
+  keys: readonly K[],
+  physicalCode: string
+): K[] {
+  const matched = keys.filter((key) => matchesCode(key, physicalCode));
+  if (physicalCode !== 'Space') return matched;
+
+  const identified = matched.filter((key) => key.code !== undefined || key.label.trim() !== '');
+  return identified.length > 0 ? identified : matched.filter((key) => key.w >= 2);
+}
+
+/**
  * Maps physical keyboard Event.code to standard touch typing expected fingers.
  * Space can be pressed by either thumb.
  */

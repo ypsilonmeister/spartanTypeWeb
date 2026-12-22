@@ -36,6 +36,8 @@ export const translations: Record<Lang, Record<string, string>> = {
     'dashboard.judgedKeystrokes': 'Judged keystrokes',
     'dashboard.heatmapLegend': 'Percentages show the error rate among judged keystrokes. ? indicates the number of unjudged keystrokes.',
     'dashboard.noVideoCannotJudge': 'Cannot judge finger placement because there is no recorded video.',
+    'dashboard.layoutNotRecorded': 'This session file does not record its keyboard layout, so the currently selected layout is shown.',
+    'dashboard.layoutDiffers': 'Showing the layout this session was recorded with, which differs from the currently selected one.',
 
     'category.plant': '🌱 Plant Names',
     'category.programmer': '💻 Programmer',
@@ -87,6 +89,7 @@ export const translations: Record<Lang, Record<string, string>> = {
     'calibration.step1Copy': 'Select your keyboard layout. Custom JSON (KLE / Vial) can also be loaded.',
     'calibration.customPreset': 'Custom Layout (Load JSON file)',
     'calibration.uploadLabel': 'Select a KLE / Vial JSON file:',
+    'calibration.vialSupport': 'Vial backups (.vil) work only with split 3x5+3 boards that use the supported 8-row matrix (see README). For other keyboards, load a KLE JSON.',
     'calibration.splitCheckbox': 'Split layout (left/right divided keyboard)',
     'calibration.startBtn': 'Confirm & Start Calibration',
 
@@ -228,6 +231,8 @@ export const translations: Record<Lang, Record<string, string>> = {
     'dashboard.judgedKeystrokes': '判定できた打鍵',
     'dashboard.heatmapLegend': 'パーセントは判定できた打鍵の誤り率です。? は判定不能だった打鍵の件数を示します。',
     'dashboard.noVideoCannotJudge': '映像がないため判定できません。',
+    'dashboard.layoutNotRecorded': 'このセッションファイルには配列が記録されていないため、現在選択中の配列で表示しています。',
+    'dashboard.layoutDiffers': '現在の選択とは異なる、このセッションの記録時の配列で表示しています。',
 
     'category.plant': '🌱 植物の名前',
     'category.programmer': '💻 プログラマー',
@@ -279,6 +284,7 @@ export const translations: Record<Lang, Record<string, string>> = {
     'calibration.step1Copy': 'お使いのキーボード配列を選択してください。カスタムJSON（KLE / Vial）も読み込めます。',
     'calibration.customPreset': 'カスタム配列 (JSONファイル読込)',
     'calibration.uploadLabel': 'KLE / Vial のJSONファイルを選択:',
+    'calibration.vialSupport': 'Vialバックアップ（.vil）は、対応する8行マトリクスの分割3×5+3基板専用です（READMEを参照）。他のキーボードはKLE形式のJSONを読み込んでください。',
     'calibration.splitCheckbox': 'スプリット配列 (左右分割キーボード)',
     'calibration.startBtn': '決定してキャリブレーションへ',
 

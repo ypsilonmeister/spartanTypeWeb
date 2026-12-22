@@ -28,6 +28,22 @@ describe('parseVial', () => {
     expect(layout.keys.map((k) => k.label)).toEqual([';', 'Z']);
   });
 
+  it('treats the numeric -1 that Vial writes as an empty cell', () => {
+    const data = vial([[4, 10, 'KC_Q']]);
+    const row: (string | number)[] = data.layout[0][3];
+    row.fill(-1);
+    data.layout[0][4][9] = -1 as unknown as string;
+    expect(parseVial(data).keys.map((k) => k.label)).toEqual(['Q']);
+  });
+
+  it.each([
+    ['KC_SCLN', ';'], ['KC_SEMICOLON', ';'], ['KC_BSPC', 'Backspace'], ['KC_ENT', 'Enter'],
+    ['KC_SPC', 'Space'], ['KC_COMM', ','], ['KC_SLSH', '/'], ['KC_LBRC', '['], ['KC_QUOT', "'"],
+    ['KC_RSFT', 'Shift'], ['LSFT_T(KC_SLSH)', '/'],
+  ])('labels %s as %j', (code, label) => {
+    expect(parseVial(vial([[4, 10, code]])).keys[0].label).toBe(label);
+  });
+
   it('rejects a key in an unmapped cell', () => {
     expect(() => parseVial(vial([[3, 0, 'KC_A']]))).toThrow(/Row 3, Col 0: KC_A/);
   });

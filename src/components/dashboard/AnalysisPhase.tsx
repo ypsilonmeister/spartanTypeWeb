@@ -8,6 +8,7 @@ import { runOfflineAnalysis, type OfflineAnalysisRun } from '../../infra/offline
 import { encodePendingSession, PENDING_SESSION_EXTENSION } from '../../utils/pendingSession';
 import { analysisRunReducer, INITIAL_RUN_STATE, resolveAnalysisScreen } from './analysisPhaseState';
 import { AnalysisStatusView } from './AnalysisStatusView';
+import { downloadBlob } from '../../infra/download';
 
 interface AnalysisPhaseProps {
   unanalyzedData: UnanalyzedSessionData;
@@ -101,14 +102,10 @@ export const AnalysisPhase: React.FC<AnalysisPhaseProps> = ({
 
   const handleSave = () => {
     try {
-      const url = URL.createObjectURL(encodePendingSession(unanalyzedData, layout));
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `spartan-pending-${Date.now()}${PENDING_SESSION_EXTENSION}`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
+      downloadBlob(
+        encodePendingSession(unanalyzedData, layout),
+        `spartan-pending-${Date.now()}${PENDING_SESSION_EXTENSION}`
+      );
       setSaveFailure(null);
     } catch (error) {
       console.error('Failed to save the pending session:', error);

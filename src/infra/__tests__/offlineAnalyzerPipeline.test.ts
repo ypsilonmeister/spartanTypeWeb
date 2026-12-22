@@ -246,6 +246,17 @@ describe('worker options', () => {
   });
 });
 
+describe('shared worker options', () => {
+  it('ignores the reply to an earlier restore while waiting for its own switch', async () => {
+    start();
+    worker.emit({ type: 'SET_OPTIONS_RESULT', numHands: 2, ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(controls.start).not.toHaveBeenCalled();
+    await reply();
+    expect(controls.start).toHaveBeenCalledOnce();
+  });
+});
+
 describe('DETECT_ERROR', () => {
   const error = (requestId: string) => ({ type: 'DETECT_ERROR', error: 'boom', timestamp: 100, requestId });
 

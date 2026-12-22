@@ -2,7 +2,7 @@ import React from 'react';
 import type { KeyboardLayout } from '../../types/kle';
 import type { KeystrokeStats } from '../../domain/keystrokeStats';
 import { useLanguage } from '../../hooks/useLanguage';
-import { matchesCode } from '../../utils/keyMap';
+import { findKeysForCode } from '../../utils/keyMap';
 import '../../styles/keyboard.css';
 
 interface KeyboardHeatmapProps {
@@ -36,6 +36,11 @@ export const KeyboardHeatmap: React.FC<KeyboardHeatmapProps> = ({
     return `rgba(${r}, ${g}, ${b}, 0.9)`;
   };
 
+  const statsByKey = [...byCode].map(([code, counts]) => ({
+    keys: new Set(findKeysForCode(layout.keys, code)),
+    counts,
+  }));
+
   return (
     <div className="virtual-keyboard heatmap" style={containerStyle}>
       {layout.keys.map((key, index) => {
@@ -48,8 +53,8 @@ export const KeyboardHeatmap: React.FC<KeyboardHeatmapProps> = ({
         let errors = 0;
         let unknown = 0;
 
-        for (const [code, counts] of byCode) {
-          if (matchesCode(key, code)) {
+        for (const { keys, counts } of statsByKey) {
+          if (keys.has(key)) {
             judged += counts.correct + counts.wrong;
             errors += counts.wrong;
             unknown += counts.unknown;
