@@ -9,6 +9,7 @@ interface CalibrationCameraPanelProps {
   error: string | null;
   modelError: string | null;
   delegate: HandLandmarkerDelegate | null;
+  detectError: string | null;
   isReady: boolean;
   phase: CalibrationPhase;
   draggedPointIndex: number | null;
@@ -30,6 +31,7 @@ export const CalibrationCameraPanel = ({
   error,
   modelError,
   delegate,
+  detectError,
   isReady,
   phase,
   draggedPointIndex,
@@ -51,13 +53,13 @@ export const CalibrationCameraPanel = ({
   return (
   <div className="calibration-camera-panel">
     <div className="camera-preview-container calibration-camera-preview">
-      {(error || modelError) && (
+      {(error || modelError || detectError) && (
         <div className="error-message" role="alert">
           {error || (
             <>
-              {t('calibration.modelErrorHint')}
+              {t(modelError ? 'calibration.modelErrorHint' : 'calibration.detectErrorHint')}
               <br />
-              {modelError}
+              {modelError || detectError}
             </>
           )}
         </div>

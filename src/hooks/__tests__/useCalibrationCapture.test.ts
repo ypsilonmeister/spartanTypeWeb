@@ -60,7 +60,7 @@ const runtime = vi.hoisted(() => {
   };
 });
 
-const detector = vi.hoisted(() => ({ landmarks: [] as unknown[] }));
+const detector = vi.hoisted(() => ({ landmarks: [] as unknown[], error: null as Error | null }));
 
 vi.mock('react', () => runtime);
 vi.mock('../../utils/handTracker', () => ({
@@ -68,7 +68,10 @@ vi.mock('../../utils/handTracker', () => ({
     getInstance: () => ({
       initialize: async () => {},
       getDelegate: () => 'GPU',
-      detectForVideo: () => ({ landmarks: detector.landmarks }),
+      detectForVideo: () => {
+        if (detector.error) throw detector.error;
+        return { landmarks: detector.landmarks };
+      },
     }),
   },
 }));
@@ -332,6 +335,8 @@ describe.each(['requestVideoFrameCallback', 'getVideoPlaybackQuality'] as const)
       vi.unstubAllGlobals();
     });
 
+    const detectErrors: unknown[] = [];
+
     /** dropTicks はフレームが表示されずに破棄されるアニメーションフレーム番号。 */
     async function captureHomeAt(fps: number, dropTicks: number[] = []) {
       let animationFrame = () => {};
@@ -374,7 +379,7 @@ describe.each(['requestVideoFrameCallback', 'getVideoPlaybackQuality'] as const)
       const canvasRef = {
         current: { width: WIDTH, height: HEIGHT, getContext: () => context } as unknown as HTMLCanvasElement,
       };
-      const stable = { captured: [], setPreviewPointers: () => {}, setIsReady: () => {}, setModelError: () => {}, setDelegate: () => {} };
+      const stable = { captured: [], setPreviewPointers: () => {}, setIsReady: () => {}, setModelError: () => {}, setDelegate: () => {}, setDetectError: (value: unknown) => detectErrors.push(value) };
       const showToast = vi.fn();
       const render = () =>
         runtime.render(() => {
@@ -418,6 +423,18 @@ describe.each(['requestVideoFrameCallback', 'getVideoPlaybackQuality'] as const)
       }
       return { api: render(), showToast };
     }
+
+    it('reports a detection exception instead of freezing silently', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      detector.error = new Error('Aborted()');
+      try {
+        await captureHomeAt(30);
+      } finally {
+        detector.error = null;
+      }
+      // The stand-in replays the last animation frame callback, so only the first report counts.
+      expect(detectErrors[0]).toBe('Aborted()');
+    });
 
     it('leaves the step pending when only 8 frames are presented in 2 s', async () => {
       const { api, showToast } = await captureHomeAt(4);

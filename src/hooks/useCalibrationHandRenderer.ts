@@ -33,6 +33,7 @@ interface UseCalibrationHandRendererOptions {
   setIsReady: Dispatch<SetStateAction<boolean>>;
   setModelError: Dispatch<SetStateAction<string | null>>;
   setDelegate: Dispatch<SetStateAction<HandLandmarkerDelegate | null>>;
+  setDetectError: Dispatch<SetStateAction<string | null>>;
 }
 
 export function useCalibrationHandRenderer({
@@ -48,6 +49,7 @@ export function useCalibrationHandRenderer({
   setIsReady,
   setModelError,
   setDelegate,
+  setDetectError,
 }: UseCalibrationHandRendererOptions) {
   const isMirroredRef = useRef(isMirrored);
   const capturedRef = useRef(captured);
@@ -127,7 +129,17 @@ export function useCalibrationHandRenderer({
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
           if (gate.takeNewFrame()) {
-            const results = HandTracker.getInstance().detectForVideo(video, performance.now());
+            let results;
+            try {
+              results = HandTracker.getInstance().detectForVideo(video, performance.now());
+            } catch (err) {
+              // Init can succeed where inference cannot (seen with the CPU delegate).
+              // Stop the loop and say so, instead of leaving a silently frozen preview.
+              console.error('Hand detection failed in Calibration', err);
+              setDetectError(err instanceof Error ? err.message : String(err));
+              ctx.restore();
+              return;
+            }
 
             const hands: CalibrationRawHand[] = [];
             const mappedPointersList: Point[] = [];
@@ -240,7 +252,7 @@ export function useCalibrationHandRenderer({
       frameGate?.dispose();
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
     };
-  }, [canvasRef, setDelegate, setIsReady, setModelError, setPreviewPointers, videoRef]);
+  }, [canvasRef, setDelegate, setDetectError, setIsReady, setModelError, setPreviewPointers, videoRef]);
 
   return null;
 }

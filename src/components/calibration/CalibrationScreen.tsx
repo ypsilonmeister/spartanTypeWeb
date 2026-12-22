@@ -53,6 +53,7 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
   const [isReady, setIsReady] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
   const [delegate, setDelegate] = useState<HandLandmarkerDelegate | null>(null);
+  const [detectError, setDetectError] = useState<string | null>(null);
 
   // Layout selection
   const [presetId, setPresetId] = useState<LayoutPresetId | 'custom'>('us-standard');
@@ -107,6 +108,7 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
     setIsReady,
     setModelError,
     setDelegate,
+    setDetectError,
   });
 
   const handlePhysicalKeyPress = useCallback(
@@ -204,6 +206,7 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
           error={error}
           modelError={modelError}
           delegate={delegate}
+          detectError={detectError}
           isReady={isReady}
           phase={phase}
           draggedPointIndex={draggedPointIndex}
