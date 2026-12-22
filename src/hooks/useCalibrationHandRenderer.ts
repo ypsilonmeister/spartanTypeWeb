@@ -4,6 +4,8 @@ import { DrawingUtils, HandLandmarker } from '@mediapipe/tasks-vision';
 import type { NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { HandTracker } from '../utils/handTracker';
 import { mapMediaPipeResults } from '../utils/mediapipeUtils';
+import { createVideoFrameGate } from '../infra/videoFrameGate';
+import type { VideoFrameGate } from '../infra/videoFrameGate';
 import {
   applyCalibrationHomography,
   pickOuterHands,
@@ -78,7 +80,7 @@ export function useCalibrationHandRenderer({
   useEffect(() => {
     let animationFrameId: number;
     let drawingUtils: DrawingUtils | null = null;
-    let lastVideoTime = -1;
+    let frameGate: VideoFrameGate | null = null;
     let isMounted = true;
 
     const initializeAndRender = async () => {
@@ -100,6 +102,8 @@ export function useCalibrationHandRenderer({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       drawingUtils = new DrawingUtils(ctx);
+      const gate = createVideoFrameGate(video);
+      frameGate = gate;
 
       const renderLoop = () => {
         if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
@@ -118,9 +122,8 @@ export function useCalibrationHandRenderer({
           }
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-          if (video.currentTime !== lastVideoTime) {
+          if (gate.takeNewFrame()) {
             const results = HandTracker.getInstance().detectForVideo(video, performance.now());
-            lastVideoTime = video.currentTime;
 
             const hands: CalibrationRawHand[] = [];
             const mappedPointersList: Point[] = [];
@@ -230,6 +233,7 @@ export function useCalibrationHandRenderer({
     initializeAndRender();
     return () => {
       isMounted = false;
+      frameGate?.dispose();
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
     };
   }, [canvasRef, setIsReady, setModelError, setPreviewPointers, videoRef]);

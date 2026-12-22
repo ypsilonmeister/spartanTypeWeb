@@ -60,9 +60,27 @@ const runtime = vi.hoisted(() => {
   };
 });
 
+const detector = vi.hoisted(() => ({ landmarks: [] as unknown[] }));
+
 vi.mock('react', () => runtime);
+vi.mock('../../utils/handTracker', () => ({
+  HandTracker: {
+    getInstance: () => ({
+      initialize: async () => {},
+      detectForVideo: () => ({ landmarks: detector.landmarks }),
+    }),
+  },
+}));
+vi.mock('@mediapipe/tasks-vision', () => ({
+  DrawingUtils: class {
+    drawConnectors() {}
+    drawLandmarks() {}
+  },
+  HandLandmarker: { HAND_CONNECTIONS: [] },
+}));
 
 import { useCalibrationCapture } from '../useCalibrationCapture';
+import { useCalibrationHandRenderer } from '../useCalibrationHandRenderer';
 import { LAYOUT_PRESETS } from '../../assets/layoutTemplates';
 import { parseKLE } from '../../utils/kleParser';
 
@@ -242,3 +260,112 @@ describe('useCalibrationCapture', () => {
     expect(api.assessment!.quality.passed).toBe(true);
   });
 });
+
+/** 再生時刻は毎アニメーションフレーム進むが、映像は fps の頻度でしか更新されない。 */
+describe.each(['requestVideoFrameCallback', 'getVideoPlaybackQuality'] as const)(
+  'calibration renderer sample delivery (%s)',
+  (frameApi) => {
+    const RAF_PER_SECOND = 60;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      runtime.reset();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    async function captureHomeAt(fps: number) {
+      let animationFrame = () => {};
+      vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
+        animationFrame = cb;
+        return 1;
+      });
+      vi.stubGlobal('cancelAnimationFrame', () => {});
+      vi.stubGlobal('HTMLMediaElement', { HAVE_CURRENT_DATA: 2 });
+      detector.landmarks = HOME().map((h) => h.landmarks);
+
+      let presented = 0;
+      let frameCallback: (() => void) | null = null;
+      const video = {
+        readyState: 2,
+        currentTime: 0,
+        width: WIDTH,
+        height: HEIGHT,
+        videoWidth: WIDTH,
+        videoHeight: HEIGHT,
+        ...(frameApi === 'requestVideoFrameCallback'
+          ? {
+              requestVideoFrameCallback: (cb: () => void) => {
+                frameCallback = cb;
+                return 1;
+              },
+              cancelVideoFrameCallback: () => {},
+            }
+          : { getVideoPlaybackQuality: () => ({ totalVideoFrames: presented }) }),
+      };
+      const context = new Proxy({}, { get: () => () => {}, set: () => true });
+      const videoRef = { current: video as unknown as HTMLVideoElement };
+      const canvasRef = {
+        current: { width: WIDTH, height: HEIGHT, getContext: () => context } as unknown as HTMLCanvasElement,
+      };
+      const stable = { captured: [], setPreviewPointers: () => {}, setIsReady: () => {}, setModelError: () => {} };
+      const showToast = vi.fn();
+      const render = () =>
+        runtime.render(() => {
+          const api = useCalibrationCapture({
+            activeLayout: layout,
+            canvasRef,
+            isMirrored: false,
+            showToast,
+            t: (key) => key,
+          });
+          useCalibrationHandRenderer({
+            ...stable,
+            videoRef,
+            canvasRef,
+            isMirrored: false,
+            phase: api.phase,
+            computedHomography: null,
+            draggedPointIndex: null,
+            onHandsFrame: api.onHandsFrame,
+          });
+          return api;
+        });
+
+      render().beginCalibration();
+      render().handleCaptureHome();
+      await vi.advanceTimersByTimeAsync(3000);
+      render();
+
+      // サンプリングの 2 秒より少し長く回す。
+      for (let i = 1; i <= RAF_PER_SECOND * 2.2; i++) {
+        video.currentTime += 1 / RAF_PER_SECOND;
+        if (i % (RAF_PER_SECOND / fps) === 0) {
+          presented++;
+          const cb = frameCallback as (() => void) | null;
+          frameCallback = null;
+          cb?.();
+        }
+        animationFrame();
+        vi.advanceTimersByTime(1000 / RAF_PER_SECOND);
+      }
+      return { api: render(), showToast };
+    }
+
+    it('leaves the step pending when only 8 frames are presented in 2 s', async () => {
+      const { api, showToast } = await captureHomeAt(4);
+      expect(api.phase).toBe('home');
+      expect(api.captured).toHaveLength(0);
+      expect(showToast).toHaveBeenCalledWith('calibration.tooFewFramesToast', 'warning');
+    });
+
+    it('counts presented frames, not animation frames', async () => {
+      const { api } = await captureHomeAt(15);
+      expect(api.phase).toBe('corners');
+      expect(api.captured[0].sampleCount).toBeGreaterThanOrEqual(14);
+      expect(api.captured[0].sampleCount).toBeLessThanOrEqual(16);
+    });
+  }
+);
