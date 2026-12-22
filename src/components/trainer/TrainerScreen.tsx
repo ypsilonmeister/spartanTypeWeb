@@ -93,6 +93,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
   const {
     recordingCanvasRef,
     recordingCameraSizeRef,
+    videoOriginRef,
     startOfflineRecording,
     stopOfflineRecording,
     stopRecordingCapture,
@@ -237,6 +238,10 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
     
     if (isRecording) {
       const recordingDurationMs = performance.now() - sessionStartRef.current;
+      // V − S (通常は負)。停止を待つ前に読んでおく。
+      const videoOriginOffsetMs = videoOriginRef.current === null
+        ? undefined
+        : videoOriginRef.current - sessionStartRef.current;
       const activeMode = activeRecordingModeRef.current ?? analysisMode;
       activeRecordingModeRef.current = null;
       engineRef.current.stopSession();
@@ -255,6 +260,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
           onSessionComplete({
             blob,
             recordingDurationMs,
+            videoOriginOffsetMs,
             keystrokes: engineRef.current!.getRawKeystrokes(),
             homography: homography!,
             calibrationCameraSize: recordingCameraSizeRef.current ?? calibrationCameraSize,

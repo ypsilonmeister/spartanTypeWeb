@@ -121,8 +121,19 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
     unanalyzedData.calibrationQuality
   );
 
-  // 打鍵時刻 (セッション開始からの ms) と動画時刻 (先頭からの ms) は同じ原点を
-  // 共有している前提 (TrainerScreen の sessionStartRef と録画開始)。
+  // 打鍵時刻はセッション開始が 0、動画時刻は録画の先頭が 0 で、原点が違う。
+  // 保存・比較はすべてセッション時刻で行い、変換はこのファイルで一度だけする:
+  //   sessionMs = videoMs + videoOriginOffsetMs
+  // 動画時刻のままのもの (pendingCrops / frameSentAt / worker / onFrame) は識別キーで、
+  // MediaPipe の VIDEO モードは単調増加も要求する。未計測は 0 として扱う。
+  const measuredOffsetMs = Number.isFinite(unanalyzedData.videoOriginOffsetMs)
+    ? unanalyzedData.videoOriginOffsetMs
+    : undefined;
+  const videoOriginOffsetMs = measuredOffsetMs ?? 0;
+  const offsetField = measuredOffsetMs === undefined
+    ? {}
+    : { videoOriginOffsetMs: measuredOffsetMs };
+
   const frameTargets = createFrameTargetSelector(
     unanalyzedData.keystrokes.map((k) => k.timestamp),
     FRAME_TARGET_OPTIONS
@@ -133,7 +144,7 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
 
   if (!unanalyzedData.blob) {
     session.loadKeystrokes(unanalyzedData.keystrokes);
-    onComplete(JSON.parse(session.exportSession()));
+    onComplete({ ...JSON.parse(session.exportSession()), ...offsetField });
     return { cancel: () => {} };
   }
 
@@ -231,11 +242,12 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
         calibrationCameraSize: unanalyzedData.calibrationCameraSize,
         frameSize: { width: canvas.width, height: canvas.height },
         isMirrored: mirror,
+        ...offsetField,
         frames: capturedFrames,
         keystrokes: unanalyzedData.keystrokes.map(({ timestamp, key, code }) => ({ timestamp, key, code })),
         labels: null,
       });
-      onComplete(parsed);
+      onComplete({ ...parsed, ...offsetField });
     } else {
       profiler.report('offline analysis (cancelled)');
     }
@@ -263,7 +275,8 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
     profiler.measure('transfer.postMessage', () => worker.postMessage(request, [image]));
   };
 
-  const recordFrame = (hands: HandData[], timestamp: number) => {
+  const recordFrame = (hands: HandData[], videoMs: number) => {
+    const timestamp = videoMs + videoOriginOffsetMs;
     profiler.measure('postprocess.processFrame', () => {
       session.processFrame(hands, timestamp, canvas.width, canvas.height, mirror);
     });
@@ -403,11 +416,12 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
       ? unanalyzedData.recordingDurationMs / 1000
       : undefined,
     decideFrame: (timestampMs): FrameDecision => {
-      if (!frameTargets.wants(timestampMs)) return 'skip';
+      const sessionMs = timestampMs + videoOriginOffsetMs;
+      if (!frameTargets.wants(sessionMs)) return 'skip';
       if (pendingFrames >= MAX_PENDING_FRAMES) return 'wait';
       // capture を返した時点で確定させる。onFrame (createImageBitmap 後) まで待つと、
       // その間に次のフレームが来て同じ目標を二重に取ってしまう。
-      const keystrokeIndices = frameTargets.markCaptured(timestampMs);
+      const keystrokeIndices = frameTargets.markCaptured(sessionMs);
       return { action: 'capture', regions: regionsFor(timestampMs, keystrokeIndices) };
     },
     onFrame: (image, timestamp, regionId) => {
@@ -450,6 +464,7 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
   );
   profiler.note('session.keystrokes', unanalyzedData.keystrokes.length);
   profiler.note('analysis.playbackRate', ANALYSIS_PLAYBACK_RATE);
+  profiler.note('analysis.videoOriginOffsetMs', measuredOffsetMs ?? 'unmeasured');
   profiler.note('analysis.maxPendingFrames', MAX_PENDING_FRAMES);
   profiler.note('analysis.frameTargetOffsetsMs', FRAME_TARGET_OPTIONS.offsetsMs.join(','));
   profiler.note('analysis.frameTargets', frameTargets.targetCount());

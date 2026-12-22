@@ -26,7 +26,7 @@ export interface FrameTargetSelectorOptions {
   maxLagMs: number;
   /**
    * 目標時刻からこれ以上遅れたフレームは「遅延あり」として数える (ms)。
-   * 既存セッションの実測で、150ms 以内なら判定結果が変わらないことを確認している。
+   * 報告用のしきい値で、判定には影響しない。これ以内なら判定が変わらない、という保証はない。
    */
   lateThresholdMs: number;
 }

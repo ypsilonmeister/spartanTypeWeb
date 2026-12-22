@@ -30,6 +30,16 @@ without a camera or MediaPipe.
    npm run -s replay:metrics -- labelled.json --json
    ```
 
+## Clock
+
+`frames[].timestamp` and `keystrokes[].timestamp` are both in session time (ms, 0 = session start).
+The analyzer converts video time once: `sessionMs = videoMs + videoOriginOffsetMs`.
+
+`videoOriginOffsetMs` is (video t=0) − (session start). It is signed and normally negative,
+because recording starts before the session does. It is already applied to `frames`, so replay
+only validates it. When the field is absent the offset was **not measured** (older captures, or
+the first draw was skipped); 0 was assumed and those captures cannot be corrected afterwards.
+
 ## Privacy
 
 A capture contains every keystroke. `spartan-replay-*.json` is git-ignored. Commit only scripted,

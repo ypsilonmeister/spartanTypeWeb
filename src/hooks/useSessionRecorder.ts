@@ -9,8 +9,8 @@ const RECORDING_MAX_WIDTH = 960;
 /**
  * 録画フレームレート。解析時の wall 時間は「総フレーム数 ÷ 端末のデコード上限 (~85fps)」で
  * 決まるため、ここが解析速度の主要な床になる。解析は打鍵ごとに 1 フレームしか使わず
- * (domain/frameTargetSelector.ts)、150ms 以内なら判定が変わらないことを実測しているので、
- * 15fps (粒度 67ms) で精度は落ちない。録画中のメインスレッド負荷も半分になる。
+ * (domain/frameTargetSelector.ts) ため、15fps (公称粒度 67ms。rAF 間引きの都合で実際は
+ * 約 80ms になることもある) にしている。録画中のメインスレッド負荷も半分になる。
  */
 const RECORDING_FPS = 15;
 const RECORDING_FRAME_INTERVAL_MS = 1000 / RECORDING_FPS;
@@ -45,6 +45,8 @@ export function useSessionRecorder({
   const recordingAnimationFrameRef = useRef<number | null>(null);
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const recordingCameraSizeRef = useRef<CalibrationCameraSize | undefined>(calibrationCameraSize);
+  /** 録画動画の t=0 の推定値 (performance.now() 基準)。測れなければ null。 */
+  const videoOriginRef = useRef<number | null>(null);
 
   const stopRecordingCapture = useCallback(() => {
     if (recordingAnimationFrameRef.current !== null) {
@@ -60,6 +62,7 @@ export function useSessionRecorder({
 
   const startOfflineRecording = useCallback(
     async (onAsyncError?: (error: Error) => void): Promise<void> => {
+      videoOriginRef.current = null;
       const video = videoRef.current;
       const canvas = recordingCanvasRef.current;
       if (!video || !canvas) {
@@ -96,6 +99,7 @@ export function useSessionRecorder({
         // captureStream(fps) はキャンバスが変化したときだけフレームを取るので、
         // 描画しなければエンコードもされない = 録画中のタイピングを邪魔しない。
         let lastDrawAt = -Infinity;
+        let originPending = false;
         const drawFrame = (now: number) => {
           if (
             now - lastDrawAt >= RECORDING_FRAME_INTERVAL_MS
@@ -104,9 +108,14 @@ export function useSessionRecorder({
             ctx.drawImage(video, 0, 0, recordingSize.width, recordingSize.height);
             lastDrawAt = now;
           }
+          // 動画の t=0 はキャンバスがコミットされた時点。rAF はコミット直前に走るので、
+          // 描画直後にメインスレッドが詰まっても追従する (描画時刻だと詰まった分ずれる)。
+          if (originPending) {
+            originPending = false;
+            videoOriginRef.current = performance.now();
+          }
           recordingAnimationFrameRef.current = requestAnimationFrame(drawFrame);
         };
-        drawFrame(performance.now());
 
         const recordingStream = canvas.captureStream(RECORDING_FPS);
         recordingStreamRef.current = recordingStream;
@@ -121,7 +130,8 @@ export function useSessionRecorder({
         const recorder = new MediaRecorder(recordingStream, options);
         mediaRecorderRef.current = recorder;
 
-        await startMediaRecorderWithConfirmation({
+        // recorder.start() はこの呼び出しの中で同期的に実行される。
+        const started = startMediaRecorderWithConfirmation({
           recorder,
           onChunk: (chunk) => recordedChunksRef.current.push(chunk),
           onCleanup: () => {
@@ -132,6 +142,15 @@ export function useSessionRecorder({
           },
           onAsyncError,
         });
+        started.catch(() => {}); // 下の描画が throw しても未処理の rejection を残さない
+
+        // start() と同じタスクで最初の描画をする (録画フレームが start() より前にならない)。
+        // start() が同期的に失敗していれば onCleanup が ref を外しているので描かない。
+        if (mediaRecorderRef.current === recorder) {
+          drawFrame(performance.now());
+          originPending = lastDrawAt !== -Infinity;
+        }
+        await started;
 
         console.log(
           `[Recording] Capturing ${sourceWidth}x${sourceHeight} as ` +
@@ -195,6 +214,7 @@ export function useSessionRecorder({
   return {
     recordingCanvasRef,
     recordingCameraSizeRef,
+    videoOriginRef,
     startOfflineRecording,
     stopOfflineRecording,
     stopRecordingCapture,
