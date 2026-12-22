@@ -9,6 +9,7 @@ import { useWorker } from '../../hooks/useWorker';
 import { usePracticeDrill } from '../../hooks/usePracticeDrill';
 import { useSessionRecorder } from '../../hooks/useSessionRecorder';
 import { useRealtimeFeedback } from '../../hooks/useRealtimeFeedback';
+import { useHomePositionCheck } from '../../hooks/useHomePositionCheck';
 import { useVideoSize } from '../../hooks/useVideoSize';
 import { findCameraMismatch, findStartBlock } from '../../domain/cameraCompatibility';
 import { formatCameraMismatch } from '../../utils/cameraMismatchMessage';
@@ -151,6 +152,27 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
   });
 
   const {
+    homeCheck,
+    startHomeCheck,
+    finishHomeCheck,
+    abortHomeCheck,
+    cancelHomeCheck,
+  } = useHomePositionCheck({
+    layout,
+    worker,
+    isWorkerReady,
+    videoRef,
+    engineRef,
+    isMirrored,
+    onShifted: (offsetU) =>
+      showToast(t('trainer.homeCheck.shifted', { offset: offsetU.toFixed(1) }), 'warning', 6000),
+  });
+
+  useEffect(() => {
+    if (mismatchReason) abortHomeCheck();
+  }, [mismatchReason, abortHomeCheck]);
+
+  const {
     practiceCategory,
     practiceCategoryLabels,
     practiceList,
@@ -203,10 +225,11 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
     }, 150);
 
     if (engineRef.current && engineRef.current.isSessionActive) {
+      finishHomeCheck();
       handleKeyCode(code);
       captureRealtimeFrame(keystrokeIndex);
     }
-  }, [captureRealtimeFrame, handleKeyCode]);
+  }, [captureRealtimeFrame, finishHomeCheck, handleKeyCode]);
 
   useEffect(() => {
     handleKeyPressRef.current = handleKeyPress;
@@ -264,6 +287,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
         : videoOriginRef.current - sessionStartRef.current;
       const activeMode = activeRecordingModeRef.current ?? analysisMode;
       activeRecordingModeRef.current = null;
+      cancelHomeCheck();
       engineRef.current.stopSession();
       setIsRecording(false);
       
@@ -332,6 +356,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
               startOfflineRecording((err) => {
                 if (!isMountedRef.current) return;
                 activeRecordingModeRef.current = null;
+                cancelHomeCheck();
                 engineRef.current?.stopSession();
                 setIsRecording(false);
                 showToast(
@@ -348,6 +373,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
               engineRef.current!.startSession();
               setIsRecording(true);
               resetProgress();
+              startHomeCheck();
             },
             formatUnavailableReason: (reason) => t(getRecordingUnavailableTranslationKey(reason)),
             formatStartError: (rawReason) => t('trainer.recordingStartFailed', { reason: rawReason }),
@@ -371,6 +397,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
       engineRef.current.startSession();
       setIsRecording(true);
       resetProgress();
+      startHomeCheck();
     }
   };
 
@@ -434,6 +461,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
           recordingCapability={recordingCapability}
           onToggleRecording={toggleRecording}
           cameraMismatch={cameraMismatch}
+          homeCheck={homeCheck}
           onRecalibrate={onRecalibrate}
         />
 

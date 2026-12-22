@@ -57,6 +57,17 @@ describe('TrainerControls', () => {
 
   const cameraMismatch = { reason: 'aspect' as const };
 
+  it.each([
+    { status: 'checking' as const },
+    { status: 'aligned' as const },
+    { status: 'shifted' as const, offsetU: 1 },
+    { status: 'unverified' as const },
+  ])('renders the $status home check and hides it during a mismatch', (homeCheck) => {
+    const text = `trainer.homeCheck.${homeCheck.status}`;
+    expect(renderControls({ homeCheck, isRecording: true })).toContain(text);
+    expect(renderControls({ homeCheck, isRecording: true, cameraMismatch })).not.toContain(text);
+  });
+
   it('shows the mismatch with Recalibrate and disables start', () => {
     const html = renderControls({ cameraMismatch });
     expect(html).toContain('role="alert"');

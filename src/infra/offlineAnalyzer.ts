@@ -17,7 +17,12 @@ import type { KeyboardLayout } from '../types/kle';
 import type { ReplayFixture, ReplayFrame } from '../types/replay';
 import type { HandData, HandSide, SessionData, UnanalyzedSessionData } from '../types/session';
 import { mapMediaPipeResults } from '../utils/mediapipeUtils';
-import type { DetectRequest, SetOptionsRequest, WorkerResponse } from './workerProtocol';
+import {
+  isHomeCheckRequestId,
+  type DetectRequest,
+  type SetOptionsRequest,
+  type WorkerResponse,
+} from './workerProtocol';
 import {
   createVideoFrameSource,
   type CaptureRegion,
@@ -303,6 +308,14 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
   };
 
   const handleWorkerMessage = (event: MessageEvent<WorkerResponse>) => {
+    // 遅れて届いたホーム位置チェックの応答。解析のフレームではないので枠も返さない。
+    if (
+      (event.data.type === 'DETECT_RESULT' || event.data.type === 'DETECT_ERROR') &&
+      isHomeCheckRequestId(event.data.requestId)
+    ) {
+      return;
+    }
+
     if (event.data.type === 'DETECT_RESULT') {
       releaseSlot();
       const { results, timestamp, profile, requestId } = event.data;

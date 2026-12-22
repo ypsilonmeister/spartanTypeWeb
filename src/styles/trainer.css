@@ -353,6 +353,19 @@
   cursor: pointer;
 }
 
+.trainer-home-check {
+  width: 100%;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  text-align: center;
+  opacity: 0.85;
+}
+
+.trainer-home-check.is-shifted {
+  color: var(--color-warning);
+  opacity: 1;
+}
+
 /* ---- Record Toggle Button ---- */
 .trainer-record-btn {
   width: 100%;

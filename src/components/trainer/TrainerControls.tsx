@@ -4,6 +4,7 @@ import {
   getRecordingUnavailableTranslationKey,
   type RecordingCapability,
 } from '../../utils/mediaRecording';
+import type { HomeCheckState } from '../../hooks/useHomePositionCheck';
 import type { CameraSource, RemoteStatus } from '../../hooks/useCameraSource';
 import type { PracticeCategory } from '../../types/practice';
 import {
@@ -31,6 +32,7 @@ interface TrainerControlsProps {
   onToggleRecording: () => void;
   cameraMismatch?: CameraMismatchDetail | null;
   onRecalibrate?: () => void;
+  homeCheck?: HomeCheckState | null;
 }
 
 export const TrainerControls = ({
@@ -53,6 +55,7 @@ export const TrainerControls = ({
   onToggleRecording,
   cameraMismatch = null,
   onRecalibrate,
+  homeCheck = null,
 }: TrainerControlsProps) => {
   const { t } = useLanguage();
   const isControlLocked = isRecording || isStartingRecording;
@@ -76,6 +79,15 @@ export const TrainerControls = ({
           {t('trainer.calibrationActive')}
         </div>
       )
+    )}
+
+    {isRecording && homeCheck && !cameraMismatch && (
+      <div className={`trainer-home-check is-${homeCheck.status}`} role="status">
+        {t(
+          `trainer.homeCheck.${homeCheck.status}`,
+          homeCheck.status === 'shifted' ? { offset: homeCheck.offsetU.toFixed(1) } : undefined
+        )}
+      </div>
     )}
 
     {!isControlLocked && (
