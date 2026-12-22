@@ -9,6 +9,8 @@
     "build:profile": "npm run typecheck && vite build --mode profile",
     "lint": "eslint .",
     "preview": "vite preview",
+    "replay:label": "node scripts/replay_metrics.mjs label",
+    "replay:metrics": "node scripts/replay_metrics.mjs metrics",
     "test": "vitest run",
     "typecheck": "node ./node_modules/typescript-build/bin/tsc -b"
   },

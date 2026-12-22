@@ -1,0 +1,315 @@
+/**
+ * runOfflineAnalysis against a fake Worker, with the video frame source replaced so the
+ * test drives decideFrame / onFrame / onEnded directly.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runOfflineAnalysis } from '../offlineAnalyzer';
+import { createVideoFrameSource } from '../videoFrameSource';
+import { parseReplayFixture, replaySession } from '../../domain/replay';
+import { parseKLE } from '../../utils/kleParser';
+import { US_60_STANDARD_DATA } from '../../assets/layoutTemplates';
+import type { ReplayFixture } from '../../types/replay';
+import type { SessionData } from '../../types/session';
+import type { WorkerRequest, WorkerResponse } from '../workerProtocol';
+
+vi.mock('../videoFrameSource', () => ({ createVideoFrameSource: vi.fn() }));
+
+type SourceOptions = Parameters<typeof createVideoFrameSource>[0];
+
+const layout = parseKLE(US_60_STANDARD_DATA);
+const WIDTH = 1280;
+const HEIGHT = 720;
+/** Screen pixel / 100 = layout unit. */
+const HOMOGRAPHY = [0.01, 0, 0, 0, 0.01, 0, 0, 0, 1];
+const KEY_A = { x: 225, y: 250 };
+const AWAY = { x: 600, y: 700 };
+/** Raw-frame x range of each crop region for a left-hand key on mirrored video. */
+const CROPS = { expected: { x: 512, width: 768 }, other: { x: 0, width: 768 }, full: { x: 0, width: WIDTH } };
+
+class FakeWorker {
+  messages: WorkerRequest[] = [];
+  listeners = new Set<(event: MessageEvent<WorkerResponse>) => void>();
+  addEventListener(_: string, listener: (event: MessageEvent<WorkerResponse>) => void) {
+    this.listeners.add(listener);
+  }
+  removeEventListener(_: string, listener: (event: MessageEvent<WorkerResponse>) => void) {
+    this.listeners.delete(listener);
+  }
+  postMessage(message: WorkerRequest) {
+    this.messages.push(message);
+  }
+  emit(data: unknown) {
+    for (const listener of this.listeners) listener({ data } as MessageEvent<WorkerResponse>);
+  }
+  get detects() {
+    return this.messages.filter((m) => m.type === 'DETECT');
+  }
+  get numHands() {
+    return this.messages.flatMap((m) => (m.type === 'SET_OPTIONS' ? [m.numHands] : []));
+  }
+}
+
+const bitmap = () => ({ close: vi.fn() }) as unknown as ImageBitmap;
+
+/** A detection result for one region: one fingertip (pinky unless given) at `tip`, everything else far away. */
+function result(region: keyof typeof CROPS, timestamp: number, wristX?: number, tip = AWAY, tipIndex = 20) {
+  const crop = CROPS[region];
+  const normalize = (p: { x: number; y: number }) => ({
+    x: (WIDTH - p.x - crop.x) / crop.width,
+    y: p.y / HEIGHT,
+    z: 0,
+  });
+  const landmarks = Array.from({ length: 21 }, () => normalize(AWAY));
+  if (wristX !== undefined) {
+    landmarks[0] = normalize({ x: wristX, y: 600 });
+    landmarks[tipIndex] = normalize(tip);
+  }
+  return {
+    type: 'DETECT_RESULT',
+    timestamp,
+    requestId: region,
+    results: { landmarks: wristX === undefined ? [] : [landmarks], handednesses: [] },
+  };
+}
+
+let worker: FakeWorker;
+let source: SourceOptions;
+const controls = { start: vi.fn(), cancel: vi.fn(), resume: vi.fn() };
+
+function start(
+  codes: [string, number][] = [['KeyA', 100]],
+  onReplayCapture?: (fixture: ReplayFixture) => void
+) {
+  const onComplete = vi.fn<(data: SessionData) => void>();
+  const run = runOfflineAnalysis({
+    unanalyzedData: {
+      blob: new Blob(),
+      keystrokes: codes.map(([code, timestamp]) => ({ timestamp, key: code, code })),
+      homography: HOMOGRAPHY,
+    },
+    layout,
+    worker: worker as unknown as Worker,
+    video: {} as HTMLVideoElement,
+    canvas: { width: WIDTH, height: HEIGHT } as HTMLCanvasElement,
+    onProgress: vi.fn(),
+    onComplete,
+    onReplayCapture,
+  });
+  return { run, onComplete };
+}
+
+async function reply(ok = true) {
+  worker.emit({ type: 'SET_OPTIONS_RESULT', numHands: 1, ok });
+  await vi.advanceTimersByTimeAsync(0);
+}
+
+/** Presents a frame the way the real source does: decide, then one bitmap per region. */
+function present(timestamp: number) {
+  const decision = source.decideFrame(timestamp);
+  if (typeof decision === 'string') return { decision, regions: [], bitmaps: [] };
+  const bitmaps = decision.regions.map(() => bitmap());
+  decision.regions.forEach((region, i) => source.onFrame(bitmaps[i], timestamp, region.id));
+  return { decision: decision.action, regions: decision.regions.map((r) => r.id), bitmaps };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', globalThis);
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'info').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  worker = new FakeWorker();
+  vi.mocked(createVideoFrameSource).mockImplementation((options) => {
+    source = options;
+    return controls;
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+});
+
+describe('expected-hand crop', () => {
+  it('settles with one inference and closes the unused bitmap', async () => {
+    const { onComplete } = start();
+    await reply();
+    const frame = present(100);
+    expect(frame.regions).toEqual(['expected', 'other']);
+    expect(worker.detects).toHaveLength(1);
+    worker.emit(result('expected', 100, 100, KEY_A));
+    expect(worker.detects).toHaveLength(1);
+    expect(frame.bitmaps[1].close).toHaveBeenCalledOnce();
+    source.onEnded();
+    expect(onComplete.mock.calls[0][0].keystrokes[0]).toMatchObject({
+      predictedFinger: 'LeftPinky',
+      isCorrectFinger: true,
+    });
+  });
+
+  it('runs the other side on a miss and merges both hands', async () => {
+    const { onComplete } = start();
+    await reply();
+    const frame = present(100);
+    worker.emit(result('expected', 100, 100));
+    expect(worker.detects).toHaveLength(2);
+    expect(worker.detects[1]).toMatchObject({ requestId: 'other', image: frame.bitmaps[1] });
+    worker.emit(result('other', 100, 1100, KEY_A, 8));
+    source.onEnded();
+    const data = onComplete.mock.calls[0][0];
+    expect(data.frames).toHaveLength(1);
+    expect(Object.keys(data.frames[0].mappedTips)).toEqual(
+      expect.arrayContaining(['LeftPinky', 'RightIndex'])
+    );
+    expect(data.keystrokes[0]).toMatchObject({ predictedFinger: 'RightIndex' });
+  });
+
+  it('uses the full frame when one frame covers keys of both hands', async () => {
+    start([['KeyA', 100], ['KeyJ', 100]]);
+    await reply();
+    expect(present(100).regions).toEqual(['full']);
+  });
+});
+
+describe('worker options', () => {
+  it('falls back to full frames when the change is rejected', async () => {
+    start();
+    await reply(false);
+    expect(controls.start).toHaveBeenCalledOnce();
+    expect(present(100).regions).toEqual(['full']);
+  });
+
+  it('falls back to full frames after 5s without a reply', async () => {
+    start();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(controls.start).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(controls.start).toHaveBeenCalledOnce();
+    expect(present(100).regions).toEqual(['full']);
+  });
+
+  it('restores two hands after completion', async () => {
+    start();
+    await reply();
+    source.onEnded();
+    expect(worker.numHands).toEqual([1, 2]);
+  });
+
+  // Suspected defects (found by reading; see the pull request): cropActive is still false,
+  // so restoreWorkerOptions returns early and the shared worker stays at one hand.
+  it.fails('restores two hands when cancelled before the reply', () => {
+    const { run } = start();
+    run.cancel();
+    expect(worker.numHands).toEqual([1, 2]);
+  });
+
+  it.fails('restores two hands when the reply arrives after the timeout', async () => {
+    start();
+    await vi.advanceTimersByTimeAsync(5000);
+    await reply();
+    source.onEnded();
+    expect(worker.numHands).toEqual([1, 2]);
+  });
+});
+
+describe('DETECT_ERROR', () => {
+  const error = (requestId: string) => ({ type: 'DETECT_ERROR', error: 'boom', timestamp: 100, requestId });
+
+  it.each(['expected', 'other', 'full'] as const)('releases the slot for the %s region', async (region) => {
+    const { onComplete } = start();
+    await reply(region !== 'full');
+    const frame = present(100);
+    if (region === 'other') worker.emit(result('expected', 100, 100));
+    worker.emit(error(region));
+    if (region === 'expected') expect(frame.bitmaps[1].close).toHaveBeenCalledOnce();
+    expect(controls.resume).toHaveBeenCalled();
+    // Nothing is pending any more, so completion needs no retry timer.
+    source.onEnded();
+    expect(onComplete).toHaveBeenCalledOnce();
+  });
+});
+
+describe('finalize', () => {
+  it('waits for pending frames', async () => {
+    const { onComplete } = start();
+    await reply();
+    present(100);
+    source.onEnded();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(onComplete).not.toHaveBeenCalled();
+    worker.emit(result('expected', 100, 100, KEY_A));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(onComplete).toHaveBeenCalledOnce();
+    expect(onComplete.mock.calls[0][0].frames).toHaveLength(1);
+  });
+
+  it('gives up after 100 retries of 100ms and completes once with a warning', async () => {
+    const { onComplete } = start();
+    await reply();
+    const frame = present(100);
+    source.onEnded();
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(onComplete).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onComplete).toHaveBeenCalledOnce();
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('Timed out'));
+    expect(frame.bitmaps[1].close).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(onComplete).toHaveBeenCalledOnce();
+  });
+});
+
+describe('cancel', () => {
+  it.each([false, true])('cleans up without completing (during finalize wait: %s)', async (ended) => {
+    const { run, onComplete } = start();
+    await reply();
+    const frame = present(100);
+    if (ended) source.onEnded();
+    run.cancel();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(worker.listeners.size).toBe(0);
+    expect(controls.cancel).toHaveBeenCalledOnce();
+    expect(frame.bitmaps[1].close).toHaveBeenCalledOnce();
+    expect(worker.numHands).toEqual([1, 2]);
+  });
+});
+
+describe('backpressure', () => {
+  it('waits on the third pending frame and resumes on a result', async () => {
+    start([['KeyA', 100], ['KeyA', 200], ['KeyA', 300]]);
+    await reply();
+    present(100);
+    present(200);
+    expect(present(300).decision).toBe('wait');
+    expect(controls.resume).not.toHaveBeenCalled();
+    worker.emit(result('expected', 100, 100, KEY_A));
+    expect(controls.resume).toHaveBeenCalledOnce();
+    expect(present(300).decision).toBe('capture');
+  });
+});
+
+describe('replay capture', () => {
+  it('replays to the same keystrokes as onComplete', async () => {
+    const onReplayCapture = vi.fn<(fixture: ReplayFixture) => void>();
+    const { onComplete } = start([['KeyA', 100], ['KeyA', 900]], onReplayCapture);
+    await reply();
+    present(100);
+    worker.emit(result('expected', 100, 100));
+    worker.emit(result('other', 100, 1100, KEY_A));
+    present(900);
+    worker.emit(result('expected', 900, 100, KEY_A));
+    source.onEnded();
+
+    const fixture = parseReplayFixture(JSON.parse(JSON.stringify(onReplayCapture.mock.calls[0][0])));
+    expect(fixture.provenance).toBe('recorded');
+    expect(fixture.labels).toBeNull();
+    expect(replaySession(fixture).keystrokes).toEqual(onComplete.mock.calls[0][0].keystrokes);
+    expect(onReplayCapture.mock.invocationCallOrder[0]).toBeLessThan(
+      onComplete.mock.invocationCallOrder[0]
+    );
+  });
+});
