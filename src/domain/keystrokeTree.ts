@@ -19,7 +19,9 @@ interface Tally {
 
 export function buildKeystrokeTreeView(
   keystrokes: readonly KeystrokeLog[],
-  rootLabel = 'Session'
+  rootLabel = 'Session',
+  /** Translates the root, hand and finger names; typed keys are left as they are. */
+  translate: (token: string) => string = (token) => token
 ): TreeNodeView | null {
   // hand -> finger -> key label
   const byHand = new Map<string, Map<string, Map<string, Tally>>>();
@@ -51,13 +53,13 @@ export function buildKeystrokeTreeView(
         .sort((a, b) => b[1].presses - a[1].presses)
         .map(([label, tally]) => leafNode(label, tally, 3));
 
-      return branchNode(digit, 2, keyNodes);
+      return branchNode(digit, 2, keyNodes, translate(digit));
     });
 
-    return branchNode(hand, 1, fingerNodes);
+    return branchNode(hand, 1, fingerNodes, translate(hand));
   });
 
-  return branchNode(rootLabel, 0, handNodes);
+  return branchNode(rootLabel, 0, handNodes, translate(rootLabel));
 }
 
 function leafNode(label: string, tally: Tally, depth: number): TreeNodeView {
@@ -77,12 +79,17 @@ function leafNode(label: string, tally: Tally, depth: number): TreeNodeView {
   };
 }
 
-function branchNode(label: string, depth: number, children: TreeNodeView[]): TreeNodeView {
+function branchNode(
+  token: string,
+  depth: number,
+  children: TreeNodeView[],
+  label: string
+): TreeNodeView {
   const weight = children.reduce((sum, c) => sum + c.weight, 0);
   const mass = weight || 1;
 
   return {
-    key: `${depth}:${label}`,
+    key: `${depth}:${token}`,
     label,
     depth,
     weight: Math.max(1, weight),

@@ -1,3 +1,5 @@
+import type { Key } from '../types/kle';
+
 /**
  * Maps physical keyboard Event.code to acceptable KLE labels.
  * Layouts in this app may use either KLE-style shifted legends ("?\n/") or
@@ -56,21 +58,29 @@ export function matchKLEKey(kleLabel: string, physicalCode: string): boolean {
 }
 
 /**
+ * Whether a layout key is the physical key `code`. A key with an explicit code
+ * (all presets) matches only that code; otherwise its legend is read as US.
+ */
+export function matchesCode(key: Pick<Key, 'label' | 'code'>, code: string): boolean {
+  return key.code !== undefined ? key.code === code : matchKLEKey(key.label, code);
+}
+
+/**
  * Keys of a layout that stand for a physical code.
  *
  * KLE often leaves the spacebar unlabelled, but so are many other keys. An empty
- * legend therefore counts as Space only when no key is labelled as such, and
- * only for keys at least 2U wide.
+ * legend therefore counts as Space only when no key is identified by its code or
+ * label as such, and only for keys at least 2U wide.
  */
-export function findKeysForCode<K extends { label: string; w: number }>(
+export function findKeysForCode<K extends Pick<Key, 'label' | 'code' | 'w'>>(
   keys: readonly K[],
   physicalCode: string
 ): K[] {
-  const matched = keys.filter((key) => matchKLEKey(key.label, physicalCode));
+  const matched = keys.filter((key) => matchesCode(key, physicalCode));
   if (physicalCode !== 'Space') return matched;
 
-  const labelled = matched.filter((key) => key.label.trim() !== '');
-  return labelled.length > 0 ? labelled : matched.filter((key) => key.w >= 2);
+  const identified = matched.filter((key) => key.code !== undefined || key.label.trim() !== '');
+  return identified.length > 0 ? identified : matched.filter((key) => key.w >= 2);
 }
 
 /**
@@ -95,7 +105,8 @@ export const expectedFingerMap: Record<string, string | string[]> = {
   // Thumbs
   Space: ['LeftThumb', 'RightThumb'],
   AltLeft: 'LeftThumb', MetaLeft: 'LeftThumb',
-  AltRight: 'RightThumb', MetaRight: 'RightThumb',
+  AltRight: 'RightThumb', MetaRight: 'RightThumb', ContextMenu: 'RightThumb',
+  NonConvert: 'LeftThumb', Convert: 'RightThumb', KanaMode: 'RightThumb',
 
   // Right Index
   Digit6: 'RightIndex', Digit7: 'RightIndex', KeyY: 'RightIndex', KeyU: 'RightIndex',
@@ -111,5 +122,5 @@ export const expectedFingerMap: Record<string, string | string[]> = {
   Digit0: 'RightPinky', Minus: 'RightPinky', Equal: 'RightPinky', Backspace: 'RightPinky',
   KeyP: 'RightPinky', BracketLeft: 'RightPinky', BracketRight: 'RightPinky', Backslash: 'RightPinky',
   Semicolon: 'RightPinky', Quote: 'RightPinky', Enter: 'RightPinky', Slash: 'RightPinky',
-  ShiftRight: 'RightPinky', ControlRight: 'RightPinky'
+  ShiftRight: 'RightPinky', ControlRight: 'RightPinky', IntlYen: 'RightPinky', IntlRo: 'RightPinky'
 };

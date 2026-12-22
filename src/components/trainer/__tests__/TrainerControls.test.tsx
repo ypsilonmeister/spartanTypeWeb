@@ -54,4 +54,38 @@ describe('TrainerControls', () => {
     expect(html).toContain('<button disabled="" class="trainer-record-btn">trainer.startBtn</button>');
     expect(html).not.toContain('cam-source');
   });
+
+  const cameraMismatch = { reason: 'aspect' as const };
+
+  it.each([
+    { status: 'checking' as const },
+    { status: 'aligned' as const },
+    { status: 'shifted' as const, offsetU: 1 },
+    { status: 'unverified' as const },
+  ])('renders the $status home check and hides it during a mismatch', (homeCheck) => {
+    const text = `trainer.homeCheck.${homeCheck.status}`;
+    expect(renderControls({ homeCheck, isRecording: true })).toContain(text);
+    expect(renderControls({ homeCheck, isRecording: true, cameraMismatch })).not.toContain(text);
+  });
+
+  it('shows the mismatch with Recalibrate and disables start', () => {
+    const html = renderControls({ cameraMismatch });
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('trainer.cameraMismatch.aspect');
+    expect(html).toContain('trainer.recalibrate');
+    expect(html).not.toContain('trainer.calibrationActive');
+    expect(html).toContain('<button disabled="" class="trainer-record-btn">trainer.startBtn</button>');
+  });
+
+  it('keeps Stop enabled and hides Recalibrate while recording', () => {
+    const html = renderControls({
+      cameraMismatch,
+      isRecording: true,
+      analysisMode: 'realtime',
+      isWorkerReady: false,
+    });
+    expect(html).toContain('role="alert"');
+    expect(html).not.toContain('trainer.recalibrate');
+    expect(html).toContain('<button class="trainer-record-btn is-recording">trainer.stopBtn</button>');
+  });
 });

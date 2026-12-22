@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type { KeyboardLayout } from '../../types/kle';
 import type { SessionData, UnanalyzedSessionData } from '../../types/session';
 import type { ReplayFixture } from '../../types/replay';
@@ -12,6 +12,7 @@ import { HabitAnalyzer } from './HabitAnalyzer';
 import { KeyboardHeatmap } from './KeyboardHeatmap';
 import { GrowthTreeCanvas } from '../tree/GrowthTreeCanvas';
 import { AnalysisPhase } from './AnalysisPhase';
+import { decodePendingSession, isPendingSession, type PendingSession } from '../../utils/pendingSession';
 import { getVideoFileExtension } from '../../utils/mediaRecording';
 import '../../styles/dashboard.css';
 
@@ -20,8 +21,11 @@ interface DashboardScreenProps {
   initialUnanalyzedData?: UnanalyzedSessionData | null;
   initialAnalyzedData?: SessionData | null;
   initialRecordingBlob?: Blob | null;
+  sessionId?: number;
   onAnalysisComplete: (data: SessionData) => void;
   onSessionLoaded: (data: SessionData) => void;
+  onPendingSessionLoaded: (session: PendingSession) => void;
+  onDiscardSession: () => void;
 }
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
@@ -29,11 +33,16 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   initialUnanalyzedData,
   initialAnalyzedData,
   initialRecordingBlob,
+  sessionId,
   onAnalysisComplete,
   onSessionLoaded,
+  onPendingSessionLoaded,
+  onDiscardSession,
 }) => {
   const { t } = useLanguage();
-  const [error, setError] = useState<string | null>(null);
+  // A translation key, so that the message follows a language switch.
+  const [errorKey, setErrorKey] = useState<string | null>(null);
+  const latestLoad = useRef(0);
   // Developer-only capture for the replay harness (docs/replay-harness.md).
   const [replayEnabled] = useState(
     () => new URLSearchParams(window.location.search).get('replay') === '1'
@@ -46,8 +55,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   // A recorded session carries no dictionary, so its tree is grown from the
   // structure the log does have: hand ➔ finger ➔ key.
   const fingerTree = useMemo(
-    () => (sessionData ? buildKeystrokeTreeView(sessionData.keystrokes, 'Fingers') : null),
-    [sessionData]
+    () => (sessionData ? buildKeystrokeTreeView(
+      sessionData.keystrokes,
+      'Fingers',
+      (token) => t(`dashboard.tree.${token}`)
+    ) : null),
+    [sessionData, t]
   );
 
   const stats = useMemo(
@@ -63,24 +76,33 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       ? t('dashboard.layoutNotRecorded')
       : isSameLayout(sessionData.layout, layout) ? null : t('dashboard.layoutDiffers');
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    // Lets the same file be chosen again.
+    input.value = '';
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const data = parseSessionData(event.target?.result as string);
-        
-        setError(null);
-        setReplayCapture(null);
-        onSessionLoaded(data);
-      } catch (err) {
-        console.error('Failed to parse session data:', err);
-        setError('Failed to load session file. Ensure it is a valid spartan-session JSON.');
+    const request = ++latestLoad.current;
+    const isStale = () => request !== latestLoad.current;
+    try {
+      let apply: () => void;
+      if (await isPendingSession(file)) {
+        const session = await decodePendingSession(file);
+        apply = () => onPendingSessionLoaded(session);
+      } else {
+        const data = parseSessionData(await file.text());
+        apply = () => onSessionLoaded(data);
       }
-    };
-    reader.readAsText(file);
+      if (isStale()) return;
+      setErrorKey(null);
+      setReplayCapture(null);
+      apply();
+    } catch (err) {
+      if (isStale()) return;
+      console.error('Failed to load session file:', err);
+      setErrorKey('dashboard.loadError');
+    }
   };
 
   const handleExportJSON = () => {
@@ -108,19 +130,19 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   return (
     <div className="dashboard-container">
       <div className="dashboard-header">
-        <h2>Session Analysis Dashboard</h2>
+        <h2>{t('dashboard.title')}</h2>
         <div className="upload-section">
           {sessionData && (
             <button 
               onClick={handleExportJSON}
               className="upload-btn upload-btn-export-json"
             >
-              Export Session JSON
+              {t('dashboard.exportSession')}
             </button>
           )}
           {replayCapture && (
             <button onClick={handleExportReplay} className="upload-btn upload-btn-export-json">
-              Export Replay Data
+              {t('dashboard.exportReplay')}
             </button>
           )}
           {recordingBlob && (
@@ -128,14 +150,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               onClick={handleExportRecording}
               className="upload-btn upload-btn-export-recording"
             >
-              Export Recording Video
+              {t('dashboard.exportRecording')}
             </button>
           )}
           <label className="upload-btn">
-            Load Session JSON
+            {t('dashboard.loadSession')}
             <input 
               type="file" 
-              accept=".json" 
               onChange={handleFileUpload} 
               className="visually-hidden-input"
             />
@@ -143,22 +164,24 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
       </div>
 
-      {error && <div className="error-banner">{error}</div>}
+      {errorKey && <div className="error-banner" role="alert">{t(errorKey)}</div>}
 
-      {!sessionData && !unanalyzedData && !error && (
+      {!sessionData && !unanalyzedData && (
         <div className="empty-state">
-          <p>Upload a recorded spartan-session JSON file to view your typing analysis.</p>
+          <p>{t('dashboard.empty')}</p>
         </div>
       )}
 
-      {!sessionData && unanalyzedData && !unanalyzedData.blob && !error && (
+      {!sessionData && unanalyzedData && !unanalyzedData.blob && (
         <div className="empty-state no-video-state" role="status">
           <p>{t('dashboard.noVideoCannotJudge')}</p>
         </div>
       )}
 
-      {!sessionData && unanalyzedData && unanalyzedData.blob && !error && (
+      {!sessionData && unanalyzedData && unanalyzedData.blob && (
         <AnalysisPhase
+          key={sessionId}
+          onDiscard={onDiscardSession}
           unanalyzedData={unanalyzedData}
           layout={layout}
           onAnalysisComplete={onAnalysisComplete}
@@ -181,13 +204,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 tree={fingerTree}
                 width={320}
                 height={380}
-                caption="Finger Accuracy Tree"
+                caption={t('dashboard.tree.caption')}
               />
             </div>
           </div>
 
           <div className="heatmap-section">
-            <h3>Error Heatmap</h3>
+            <h3>{t('dashboard.heatmapTitle')}</h3>
             <p className="subtitle">{t('dashboard.heatmapLegend')}</p>
             {layoutNotice && <p className="subtitle" role="status">{layoutNotice}</p>}
             <div className="heatmap-scroll">

@@ -67,6 +67,7 @@ location.reload();
 | `video.frameCallback` | `requestVideoFrameCallback` か `requestAnimationFrame` フォールバックか |
 | `analysis.playbackRate` | 解析時の再生倍率 (現在 3) |
 | `analysis.maxPendingFrames` | 推論キューの上限 (現在 2) |
+| `analysis.videoOriginOffsetMs` | 動画の原点 − セッション開始 (ms、通常は負)。`sessionMs = videoMs + この値`。`unmeasured` は未計測で、0 として扱う |
 | `mediapipe.delegate` | **実際に初期化できたデリゲート (`GPU` / `CPU`)** |
 
 `mediapipe.delegate` が `CPU` なら GPU 初期化に失敗してフォールバックしている。

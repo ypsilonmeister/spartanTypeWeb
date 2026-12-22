@@ -3,7 +3,7 @@
  * 「正しい指は正解、間違った指は検出」をバリアント別に測る。
  * 測定値は console に表として出力される (docs/landmark-simulation-report.md 参照)。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { parseKLE } from '../../utils/kleParser';
 import { LAYOUT_PRESETS } from '../../assets/layoutTemplates';
@@ -21,6 +21,17 @@ import {
   type SimVariant,
 } from './simulation/landmarkSimulator';
 import { runThroughPipeline, computeMetrics, pct, type DetectionMetrics } from './simulation/pipeline';
+
+// HabitAnalyzer is rendered without a provider: translate with the English dictionary.
+vi.mock('../../hooks/useLanguage', async () => {
+  const { translations } = await import('../../i18n/translations');
+  const t = (key: string, vars: Record<string, string | number> = {}) =>
+    Object.entries(vars).reduce(
+      (text, [name, value]) => text.replaceAll(`{{${name}}}`, String(value)),
+      translations.en[key] ?? key
+    );
+  return { useLanguage: () => ({ t }) };
+});
 
 const layout = parseKLE(LAYOUT_PRESETS['us-standard'].data, LAYOUT_PRESETS['us-standard'].isSplit);
 

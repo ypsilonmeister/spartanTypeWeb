@@ -19,6 +19,13 @@ function handAt(baseX: number, baseY: number): HandData {
 }
 
 describe('TypingSession.mapHandsToTips', () => {
+  it('is unaffected by a same-aspect resolution change, so no warning is needed', () => {
+    const session = new TypingSession(layout, identity, { width: 1280, height: 720 });
+    const hands = [handAt(0.1, 0.5), handAt(0.7, 0.4)];
+
+    expect(session.mapHandsToTips(hands, 640, 360)).toEqual(session.mapHandsToTips(hands, 1280, 720));
+  });
+
   it('maps fingertips through the homography without recording anything', () => {
     const session = new TypingSession(layout, identity);
     session.startSession();

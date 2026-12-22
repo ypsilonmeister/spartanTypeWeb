@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findKeysForCode, matchKLEKey } from '../keyMap';
+import { findKeysForCode, matchKLEKey, matchesCode } from '../keyMap';
 
 describe('matchKLEKey', () => {
   it.each([
@@ -40,5 +40,22 @@ describe('findKeysForCode', () => {
   it('matches other codes by label alone', () => {
     const keys = [key('Shift', 2), key('Shift', 2.75), key('')];
     expect(findKeysForCode(keys, 'ShiftLeft')).toEqual(keys.slice(0, 2));
+  });
+
+  it('keeps a space key known by its code even when blank and narrow', () => {
+    const keys = [{ label: '', w: 6 }, { label: '', code: 'Space', w: 1 }];
+    expect(findKeysForCode(keys, 'Space')).toEqual([keys[1]]);
+  });
+});
+
+describe('matchesCode', () => {
+  it('lets an explicit code win over a conflicting legend', () => {
+    const key = { label: '[', code: 'BracketRight' };
+    expect(matchesCode(key, 'BracketLeft')).toBe(false);
+    expect(matchesCode(key, 'BracketRight')).toBe(true);
+  });
+
+  it('falls back to the legend for a key without a code', () => {
+    expect(matchesCode({ label: '[' }, 'BracketLeft')).toBe(true);
   });
 });

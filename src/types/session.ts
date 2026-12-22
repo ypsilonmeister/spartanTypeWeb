@@ -34,11 +34,18 @@ export interface SessionData {
   calibrationQuality?: CalibrationQuality;
   frames: FrameLog[];
   keystrokes: KeystrokeLog[];
+  /**
+   * 録画動画の原点 − セッション開始 (ms, 符号付き)。frames の時刻はこれを加算済み。
+   * 無いのは「未計測」(0 ではない)。
+   */
+  videoOriginOffsetMs?: number;
 }
 
 export interface UnanalyzedSessionData {
   blob: Blob | null;
   recordingDurationMs?: number;
+  /** 録画動画の原点 − セッション開始 (ms, 符号付き)。未計測なら無し。 */
+  videoOriginOffsetMs?: number;
   keystrokes: KeystrokeLog[];
   homography: CalibrationHomography;
   calibrationCameraSize?: CalibrationCameraSize;

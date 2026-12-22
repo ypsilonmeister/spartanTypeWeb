@@ -1,19 +1,10 @@
 import type { KeyboardLayout } from '../types/kle';
 import type { SessionData } from '../types/session';
+import { createValidator } from './validation';
 
 export const SESSION_SCHEMA_VERSION = 1;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
-
-function isKeyboardLayout(value: unknown): value is KeyboardLayout {
-  if (!isRecord(value) || !Number.isFinite(value.width) || !Number.isFinite(value.height)) return false;
-  return Array.isArray(value.keys) && value.keys.every((key) =>
-    isRecord(key)
-    && typeof key.label === 'string'
-    && [key.x, key.y, key.w, key.h].every((n) => Number.isFinite(n))
-  );
-}
+const validator = createValidator('session file');
 
 /**
  * セッション JSON を読み込む。schemaVersion / layout の無い旧ファイルは受け付ける。
@@ -21,21 +12,19 @@ function isKeyboardLayout(value: unknown): value is KeyboardLayout {
  */
 export function parseSessionData(json: string): SessionData {
   const data: unknown = JSON.parse(json);
-  if (!isRecord(data) || !Array.isArray(data.keystrokes) || !Array.isArray(data.frames)) {
-    throw new Error('Invalid session file format');
+  const record = validator.object(data, 'session');
+  validator.array(record.keystrokes, 'keystrokes');
+  validator.array(record.frames, 'frames');
+  if (record.schemaVersion !== undefined && record.schemaVersion !== SESSION_SCHEMA_VERSION) {
+    throw new Error(`Unsupported session schema version: ${String(record.schemaVersion)}`);
   }
-  if (data.schemaVersion !== undefined && data.schemaVersion !== SESSION_SCHEMA_VERSION) {
-    throw new Error(`Unsupported session schema version: ${String(data.schemaVersion)}`);
-  }
-  if (data.layout !== undefined && !isKeyboardLayout(data.layout)) {
-    throw new Error('Invalid keyboard layout in session file');
-  }
+  if (record.layout !== undefined) validator.layout(record.layout);
   return data as unknown as SessionData;
 }
 
-/** キーの位置・大きさ・刻印が一致するか (配色は無視する)。 */
+/** キーの位置・大きさ・刻印・code が一致するか (配色は無視する)。 */
 export function isSameLayout(a: KeyboardLayout, b: KeyboardLayout): boolean {
   const shape = (layout: KeyboardLayout) =>
-    JSON.stringify(layout.keys.map(({ x, y, w, h, label }) => [x, y, w, h, label]));
+    JSON.stringify(layout.keys.map(({ x, y, w, h, label, code }) => [x, y, w, h, label, code]));
   return !!a.isSplit === !!b.isSplit && shape(a) === shape(b);
 }

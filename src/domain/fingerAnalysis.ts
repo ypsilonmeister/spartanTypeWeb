@@ -4,6 +4,7 @@ import { findKeysForCode, expectedFingerMap } from '../utils/keyMap';
 
 /**
  * code に対応する物理キーをレイアウトから解決する。
+ * code を持たないキー (カスタム配列) はラベルで照合し、
  * 同一ラベル (ShiftLeft vs ShiftRight など) は X 座標で左右を判別する。
  */
 export function findTargetKey(layout: KeyboardLayout, code: string): Key | null {

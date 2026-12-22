@@ -25,7 +25,7 @@ import {
   resolveAnchors,
 } from '../utils/calibrationAnchors';
 import type { ResolvedAnchor } from '../utils/calibrationAnchors';
-import type { CalibrationHomography } from '../types/calibration';
+import type { CalibrationCameraSize, CalibrationHomography } from '../types/calibration';
 import type { CalibrationPhase, CapturedPoint, CaptureStatus } from '../types/calibrationFlow';
 import type { Point } from '../types/geometry';
 import type { KeyboardLayout } from '../types/kle';
@@ -66,6 +66,8 @@ export function useCalibrationCapture({
   const [isRecapture, setIsRecapture] = useState(false);
   const [captureStatus, setCaptureStatus] = useState<CaptureStatus>({ stage: 'idle' });
   const [draggedPointIndex, setDraggedPointIndex] = useState<number | null>(null);
+  // 点を取り込んだ画素座標系。保存するサイズは完了時点の canvas ではなくこちら。
+  const [captureSize, setCaptureSize] = useState<CalibrationCameraSize | null>(null);
   const draggedPointIndexRef = useRef<number | null>(null);
   const activeRef = useRef<ActiveCapture | null>(null);
 
@@ -107,6 +109,24 @@ export function useCalibrationCapture({
       return !canvas || canvas.width !== active.canvasWidth || canvas.height !== active.canvasHeight;
     },
     [canvasRef]
+  );
+
+  /** 取り込んだ点とステップを捨てて、指定のフェーズから始め直す。 */
+  const resetCapture = useCallback((nextPhase: CalibrationPhase) => {
+    setCaptured([]);
+    setCaptureSize(null);
+    setCornerStep(0);
+    setIsRecapture(false);
+    setDraggedPointIndex(null);
+    setPhase(nextPhase);
+  }, []);
+
+  /** canvas の画素サイズが、点を取り込んだときから変わったか。 */
+  const sizeDiffersFromCapture = useCallback(
+    (canvas: HTMLCanvasElement) =>
+      captureSize !== null &&
+      (canvas.width !== captureSize.width || canvas.height !== captureSize.height),
+    [captureSize]
   );
 
   const fingerName = useCallback(
@@ -189,6 +209,7 @@ export function useCalibrationCapture({
         setPhase('complete');
       } else if (active.isHome) {
         setCaptured(points);
+        setCaptureSize({ width: active.canvasWidth, height: active.canvasHeight });
         setCornerStep(0);
         setPhase('corners');
       } else {
@@ -223,7 +244,15 @@ export function useCalibrationCapture({
   const startCapture = useCallback(
     (anchors: ResolvedAnchor[], isHome: boolean, step: number) => {
       const canvas = canvasRef.current;
-      if (!canvas || activeRef.current || anchors.length === 0) return;
+      if (!canvas || anchors.length === 0) return;
+      // 画素の尺度が違う点は 1 つのホモグラフィに混ぜられないので、最初からやり直す。
+      if (sizeDiffersFromCapture(canvas)) {
+        cancelCapture();
+        showToast(t('calibration.sizeChangedToast'), 'warning');
+        resetCapture('home');
+        return;
+      }
+      if (activeRef.current) return;
       const active: ActiveCapture = {
         anchors,
         isHome,
@@ -254,7 +283,7 @@ export function useCalibrationCapture({
         later(MAX_SAMPLING_MS, () => settleRef.current(active, MAX_SAMPLING_MS));
       });
     },
-    [canvasRef]
+    [canvasRef, sizeDiffersFromCapture, cancelCapture, resetCapture, showToast, t]
   );
 
   const onHandsFrame = useCallback(
@@ -306,26 +335,19 @@ export function useCalibrationCapture({
 
   const handleReset = useCallback(() => {
     cancelCapture();
-    setPhase('select');
-    setCornerStep(0);
-    setCaptured([]);
-    setIsRecapture(false);
-    setDraggedPointIndex(null);
-  }, [cancelCapture]);
+    resetCapture('select');
+  }, [cancelCapture, resetCapture]);
 
   const beginCalibration = useCallback(() => {
     cancelCapture();
-    setCaptured([]);
-    setCornerStep(0);
-    setIsRecapture(false);
-    setPhase('home');
-  }, [cancelCapture]);
+    resetCapture('home');
+  }, [cancelCapture, resetCapture]);
 
   const handleCanvasMouseDown = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       if (phase !== 'complete') return;
       const canvas = canvasRef.current;
-      if (!canvas) return;
+      if (!canvas || sizeDiffersFromCapture(canvas)) return;
       const rect = canvas.getBoundingClientRect();
       const mx = ((e.clientX - rect.left) / rect.width) * canvas.width;
       const my = ((e.clientY - rect.top) / rect.height) * canvas.height;
@@ -343,14 +365,14 @@ export function useCalibrationCapture({
         setDraggedPointIndex(closestIndex);
       }
     },
-    [canvasRef, phase, captured]
+    [canvasRef, phase, captured, sizeDiffersFromCapture]
   );
 
   const handleCanvasMouseMove = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       if (phase !== 'complete' || draggedPointIndexRef.current === null) return;
       const canvas = canvasRef.current;
-      if (!canvas) return;
+      if (!canvas || sizeDiffersFromCapture(canvas)) return;
       const rect = canvas.getBoundingClientRect();
       const mx = ((e.clientX - rect.left) / rect.width) * canvas.width;
       const my = ((e.clientY - rect.top) / rect.height) * canvas.height;
@@ -363,7 +385,7 @@ export function useCalibrationCapture({
         return updated;
       });
     },
-    [canvasRef, phase]
+    [canvasRef, phase, sizeDiffersFromCapture]
   );
 
   const highlightKeyIndices = useMemo<number[]>(() => {
@@ -412,6 +434,7 @@ export function useCalibrationCapture({
     cornerStep,
     cornerAnchors,
     captured,
+    captureSize,
     draggedPointIndex,
     computedHomography,
     assessment,

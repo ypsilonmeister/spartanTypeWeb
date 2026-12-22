@@ -32,6 +32,7 @@ describe('isSameLayout', () => {
   it('detects a different legend or position and ignores colours', () => {
     expect(isSameLayout(layout, parseKLE([[{ c: '#000000' }, 'A', 'B']]))).toBe(true);
     expect(isSameLayout(layout, parseKLE([['A', 'C']]))).toBe(false);
+    expect(isSameLayout(layout, parseKLE([['A', 'B']], false, [['KeyA', 'KeyB']]))).toBe(false);
     expect(isSameLayout(layout, parseKLE([['A', { x: 1 }, 'B']]))).toBe(false);
   });
 });

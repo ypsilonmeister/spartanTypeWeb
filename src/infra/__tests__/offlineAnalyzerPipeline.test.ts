@@ -2,13 +2,14 @@
  * runOfflineAnalysis against a fake Worker, with the video frame source replaced so the
  * test drives decideFrame / onFrame / onEnded directly.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runOfflineAnalysis } from '../offlineAnalyzer';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { runOfflineAnalysis, type OfflineAnalysisProgress } from '../offlineAnalyzer';
 import { createVideoFrameSource } from '../videoFrameSource';
 import { parseReplayFixture, replaySession } from '../../domain/replay';
 import { parseKLE } from '../../utils/kleParser';
 import { US_60_STANDARD_DATA } from '../../assets/layoutTemplates';
 import type { ReplayFixture } from '../../types/replay';
+import { TypingSession } from '../../domain/typingSession';
 import type { SessionData } from '../../types/session';
 import type { WorkerRequest, WorkerResponse } from '../workerProtocol';
 
@@ -73,26 +74,35 @@ function result(region: keyof typeof CROPS, timestamp: number, wristX?: number, 
 }
 
 let worker: FakeWorker;
+let video: Partial<HTMLVideoElement>;
+let onProgress: Mock<(progress: OfflineAnalysisProgress) => void>;
+let onError: Mock<(error: Error) => void>;
 let source: SourceOptions;
 const controls = { start: vi.fn(), cancel: vi.fn(), resume: vi.fn() };
 
 function start(
   codes: [string, number][] = [['KeyA', 100]],
-  onReplayCapture?: (fixture: ReplayFixture) => void
+  onReplayCapture?: (fixture: ReplayFixture) => void,
+  videoOriginOffsetMs?: number,
+  blob: Blob | null = new Blob()
 ) {
   const onComplete = vi.fn<(data: SessionData) => void>();
+  onProgress = vi.fn<(progress: OfflineAnalysisProgress) => void>();
+  onError = vi.fn<(error: Error) => void>();
   const run = runOfflineAnalysis({
     unanalyzedData: {
-      blob: new Blob(),
+      blob,
+      videoOriginOffsetMs,
       keystrokes: codes.map(([code, timestamp]) => ({ timestamp, key: code, code })),
       homography: HOMOGRAPHY,
     },
     layout,
     worker: worker as unknown as Worker,
-    video: {} as HTMLVideoElement,
+    video: video as HTMLVideoElement,
     canvas: { width: WIDTH, height: HEIGHT } as HTMLCanvasElement,
-    onProgress: vi.fn(),
+    onProgress,
     onComplete,
+    onError,
     onReplayCapture,
   });
   return { run, onComplete };
@@ -120,6 +130,7 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
   worker = new FakeWorker();
+  video = {};
   vi.mocked(createVideoFrameSource).mockImplementation((options) => {
     source = options;
     return controls;
@@ -131,6 +142,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+describe('home position check replies', () => {
+  it('ignores a late result and error: pending count and recorded frames do not change', async () => {
+    const { onComplete } = start([['KeyA', 100], ['KeyA', 400], ['KeyA', 700]]);
+    await reply();
+    present(100);
+    present(400);
+    // 2 枠とも推論中。
+    expect(source.decideFrame(700)).toBe('wait');
+
+    const late = { timestamp: 100, requestId: 'home-check:1' };
+    worker.emit({ ...result('full', 5), ...late });
+    worker.emit({ type: 'DETECT_ERROR', error: 'boom', ...late });
+    expect(source.decideFrame(700)).toBe('wait');
+    expect(controls.resume).not.toHaveBeenCalled();
+
+    worker.emit(result('expected', 100, 100, KEY_A));
+    worker.emit(result('expected', 400, 100, KEY_A));
+    source.onEnded();
+    expect(onComplete.mock.calls[0][0].frames.map((f) => f.timestamp)).toEqual([100, 400]);
+  });
 });
 
 describe('expected-hand crop', () => {
@@ -320,5 +353,165 @@ describe('replay capture', () => {
     expect(onReplayCapture.mock.invocationCallOrder[0]).toBeLessThan(
       onComplete.mock.invocationCallOrder[0]
     );
+  });
+});
+
+describe('video origin offset', () => {
+  it.each([
+    [-50, 250],
+    [0, 200],
+    [50, 150],
+  ])('offset %d picks video frame %d for a keystroke at 200', async (offset, videoMs) => {
+    const onReplayCapture = vi.fn<(fixture: ReplayFixture) => void>();
+    const { onComplete } = start([['KeyA', 200]], onReplayCapture, offset);
+    await reply();
+    const captured = [100, 150, 200, 250].filter((t) => present(t).decision === 'capture');
+    expect(captured).toEqual([videoMs]);
+    // The worker keeps raw video time; the crop fallback still matches on it.
+    expect(worker.detects[0]).toMatchObject({ timestamp: videoMs });
+    worker.emit(result('expected', videoMs, 100));
+    expect(worker.detects[1]).toMatchObject({ requestId: 'other', timestamp: videoMs });
+    worker.emit(result('other', videoMs, 1100, KEY_A, 8));
+    source.onEnded();
+
+    const data = onComplete.mock.calls[0][0];
+    expect(data.videoOriginOffsetMs).toBe(offset);
+    expect(data.frames.map((f) => f.timestamp)).toEqual([200]);
+    expect(data.keystrokes[0]).toMatchObject({ timestamp: 200, predictedFinger: 'RightIndex' });
+    const fixture = onReplayCapture.mock.calls[0][0];
+    expect(fixture.videoOriginOffsetMs).toBe(offset);
+    expect(fixture.frames.map((f) => f.timestamp)).toEqual([200]);
+  });
+
+  it.each([-50, 50])('replay does not apply offset %d a second time', async (offset) => {
+    const onReplayCapture = vi.fn<(fixture: ReplayFixture) => void>();
+    const { onComplete } = start([['KeyA', 200], ['KeyA', 260]], onReplayCapture, offset);
+    await reply(false);
+    present(200 - offset);
+    worker.emit(result('full', 200 - offset, 100, KEY_A));
+    present(260 - offset);
+    worker.emit(result('full', 260 - offset, 1100, KEY_A, 8));
+    source.onEnded();
+
+    const data = onComplete.mock.calls[0][0];
+    expect(data.keystrokes.map((k) => k.predictedFinger)).toEqual(['LeftPinky', 'RightIndex']);
+    const fixture = parseReplayFixture(JSON.parse(JSON.stringify(onReplayCapture.mock.calls[0][0])));
+    const replayed = replaySession(fixture);
+    expect(replayed.frames).toEqual(data.frames);
+    expect(replayed.keystrokes).toEqual(data.keystrokes);
+  });
+
+  it('stays absent when unmeasured', async () => {
+    const onReplayCapture = vi.fn<(fixture: ReplayFixture) => void>();
+    const { onComplete } = start([['KeyA', 200]], onReplayCapture);
+    await reply(false);
+    present(200);
+    worker.emit(result('full', 200, 100, KEY_A));
+    source.onEnded();
+    expect(onComplete.mock.calls[0][0]).not.toHaveProperty('videoOriginOffsetMs');
+    expect(onReplayCapture.mock.calls[0][0]).not.toHaveProperty('videoOriginOffsetMs');
+    expect(onComplete.mock.calls[0][0].frames[0].timestamp).toBe(200);
+  });
+
+  it('is attached when there is no video', () => {
+    const { onComplete } = start([['KeyA', 200]], undefined, -40, null);
+    expect(onComplete.mock.calls[0][0].videoOriginOffsetMs).toBe(-40);
+  });
+});
+
+describe('errors', () => {
+  it('reports a video error once and never completes', async () => {
+    const { onComplete } = start();
+    await reply();
+    present(100);
+    source.onError(new Error('decode failed'));
+    source.onError(new Error('again'));
+    source.onEnded();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(new Error('decode failed'));
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(worker.listeners.size).toBe(0);
+    expect(worker.numHands).toEqual([1, 2]);
+  });
+
+  it('does not complete after an error while a finalize retry is queued', async () => {
+    const { onComplete } = start();
+    await reply();
+    present(100);
+    source.onEnded();
+    source.onError(new Error('late'));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('reports an export exception', async () => {
+    vi.spyOn(TypingSession.prototype, 'exportSession').mockImplementation(() => {
+      throw new Error('export failed');
+    });
+    const { onComplete } = start();
+    await reply();
+    source.onEnded();
+    expect(onError).toHaveBeenCalledExactlyOnceWith(new Error('export failed'));
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('stays silent after cancel', async () => {
+    const { run } = start();
+    await reply();
+    run.cancel();
+    source.onError(new Error('play interrupted'));
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('drops the option wait on cancel', async () => {
+    const { run } = start();
+    run.cancel();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(console.warn).not.toHaveBeenCalled();
+    expect(controls.start).not.toHaveBeenCalled();
+  });
+});
+
+describe('progress', () => {
+  const estimates = () => onProgress.mock.calls.flatMap(([p]) => (p.remainingMs === undefined ? [] : [p.remainingMs]));
+  const statuses = () => onProgress.mock.calls.flatMap(([p]) => (p.status ? [p.status] : []));
+  const profiled = (message: object, detectMs: number) => ({ ...message, profile: { detectMs, delegate: 'CPU' } });
+
+  it('emits status codes', async () => {
+    start();
+    await reply();
+    source.onLoaded(WIDTH, HEIGHT, 1);
+    source.onEnded();
+    expect(statuses()).toEqual(['preparing', 'analyzing', 'finalizing']);
+  });
+
+  it('estimates from every keystroke a frame covers, counting a fallback once with both times', async () => {
+    Object.assign(video, { duration: 3, currentTime: 0 });
+    // The first frame covers two targets, the second one covers one.
+    start([['KeyA', 100], ['KeyA', 100], ['KeyA', 900]]);
+    await reply();
+    source.onProgress(0);
+    expect(estimates()).toEqual([null]);
+
+    present(100);
+    worker.emit(profiled(result('expected', 100, 100), 3000));
+    expect(estimates()).toEqual([null]);
+    worker.emit(profiled(result('other', 100, 1100, KEY_A), 1000));
+    // 4000 ms for 2 targets, 1 target left.
+    expect(estimates().at(-1)).toBe(2000);
+  });
+
+  it('counts a failed frame as done without using its time', async () => {
+    Object.assign(video, { duration: 3, currentTime: 0 });
+    start([['KeyA', 100], ['KeyA', 900]]);
+    await reply();
+    present(100);
+    worker.emit({ type: 'DETECT_ERROR', error: 'boom', timestamp: 100, requestId: 'expected' });
+    // One target left and no timed sample yet.
+    expect(estimates().at(-1)).toBeNull();
+    present(900);
+    worker.emit(profiled(result('expected', 900, 100, KEY_A), 500));
+    // Nothing left: only playback remains.
+    expect(estimates().at(-1)).toBe(1000);
   });
 });

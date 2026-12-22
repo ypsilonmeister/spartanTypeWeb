@@ -20,10 +20,13 @@ function MainApp() {
     layout,
     homography,
     calibrationCameraSize,
+    calibrationCameraSource,
     calibrationQuality,
     unanalyzedData,
     analyzedData,
     recordingBlob,
+    sessionLayout,
+    sessionId,
     customLayoutData,
     customLayoutIsSplit,
     actions,
@@ -85,19 +88,24 @@ function MainApp() {
             layout={layout}
             homography={homography}
             calibrationCameraSize={calibrationCameraSize}
+            calibrationCameraSource={calibrationCameraSource}
             calibrationQuality={calibrationQuality}
             onSessionComplete={actions.handleSessionComplete}
+            onRecalibrate={actions.showCalibration}
           />
         )}
 
         {mode === 'dashboard' && (
           <DashboardScreen
-            layout={layout}
+            layout={sessionLayout ?? layout}
+            sessionId={sessionId}
             initialUnanalyzedData={unanalyzedData}
             initialAnalyzedData={analyzedData}
             initialRecordingBlob={recordingBlob}
             onAnalysisComplete={actions.handleAnalysisComplete}
             onSessionLoaded={actions.handleSessionLoaded}
+            onPendingSessionLoaded={actions.handlePendingSessionLoaded}
+            onDiscardSession={actions.discardSession}
           />
         )}
       </div>
