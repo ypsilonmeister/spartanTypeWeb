@@ -29,6 +29,7 @@ To achieve sub-millisecond typing latencies and a butter-smooth 60fps webcam fra
 
 ### Offline Tracking Engine (`src/domain/typingSession.ts`)
 * To avoid UI thread blocking during typing, no MediaPipe HandLandmarker inference runs in real-time.
+* One bounded exception: between session start and the first keystroke (10 s at most), `useHomePositionCheck` sends a few frames to the shared worker to check that the hands still map to the home row. No request is sent after the first keystroke.
 * The system records keystroke timestamps and camera feeds, then aligns and decodes finger landmarks asynchronously in a post-session analysis phase.
 * Browser I/O lives in `src/infra/` (`keyboardCapture.ts`, `offlineAnalyzer.ts`, `videoFrameSource.ts`, worker protocol/config). Pure typing-session enrichment and finger analysis live in `src/domain/`.
 

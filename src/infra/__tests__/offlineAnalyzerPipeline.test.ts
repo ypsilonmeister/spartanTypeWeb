@@ -136,6 +136,28 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe('home position check replies', () => {
+  it('ignores a late result and error: pending count and recorded frames do not change', async () => {
+    const { onComplete } = start([['KeyA', 100], ['KeyA', 400], ['KeyA', 700]]);
+    await reply();
+    present(100);
+    present(400);
+    // 2 枠とも推論中。
+    expect(source.decideFrame(700)).toBe('wait');
+
+    const late = { timestamp: 100, requestId: 'home-check:1' };
+    worker.emit({ ...result('full', 5), ...late });
+    worker.emit({ type: 'DETECT_ERROR', error: 'boom', ...late });
+    expect(source.decideFrame(700)).toBe('wait');
+    expect(controls.resume).not.toHaveBeenCalled();
+
+    worker.emit(result('expected', 100, 100, KEY_A));
+    worker.emit(result('expected', 400, 100, KEY_A));
+    source.onEnded();
+    expect(onComplete.mock.calls[0][0].frames.map((f) => f.timestamp)).toEqual([100, 400]);
+  });
+});
+
 describe('expected-hand crop', () => {
   it('settles with one inference and closes the unused bitmap', async () => {
     const { onComplete } = start();

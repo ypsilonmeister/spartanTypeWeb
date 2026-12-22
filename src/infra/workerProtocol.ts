@@ -1,5 +1,17 @@
 import type { HandLandmarkerResult } from '@mediapipe/tasks-vision';
 
+const HOME_CHECK_PREFIX = 'home-check:';
+// リセットしないので、run や再マウントをまたいでも要求ごとに一意になる。
+let homeCheckSequence = 0;
+
+export function createHomeCheckRequestId(): string {
+  return `${HOME_CHECK_PREFIX}${++homeCheckSequence}`;
+}
+
+export function isHomeCheckRequestId(requestId: string | undefined): boolean {
+  return !!requestId?.startsWith(HOME_CHECK_PREFIX);
+}
+
 export interface InitRequest {
   type: 'INIT';
 }
