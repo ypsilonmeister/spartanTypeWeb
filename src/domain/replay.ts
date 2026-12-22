@@ -92,6 +92,7 @@ export function parseReplayFixture(value: unknown): ReplayFixture {
   }
   numbers(root.frameSize, ['width', 'height'], 'frameSize');
   bool(root.isMirrored, 'isMirrored');
+  if (root.videoOriginOffsetMs !== undefined) num(root.videoOriginOffsetMs, 'videoOriginOffsetMs');
 
   array(root.frames, 'frames').forEach((raw, i) => {
     const frame = object(raw, `frames[${i}]`);

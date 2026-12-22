@@ -19,7 +19,9 @@ export function subscribeKeyboardCapture(
     onKeyDown({
       key: event.key,
       code: event.code,
-      timestamp: performance.now()
+      // ハンドラが遅れても打鍵の時刻がずれないように、イベントの時刻を使う
+      // (performance.now() と同じ原点)。
+      timestamp: event.timeStamp
     });
   };
 

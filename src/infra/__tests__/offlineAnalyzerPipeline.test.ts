@@ -78,12 +78,15 @@ const controls = { start: vi.fn(), cancel: vi.fn(), resume: vi.fn() };
 
 function start(
   codes: [string, number][] = [['KeyA', 100]],
-  onReplayCapture?: (fixture: ReplayFixture) => void
+  onReplayCapture?: (fixture: ReplayFixture) => void,
+  videoOriginOffsetMs?: number,
+  blob: Blob | null = new Blob()
 ) {
   const onComplete = vi.fn<(data: SessionData) => void>();
   const run = runOfflineAnalysis({
     unanalyzedData: {
-      blob: new Blob(),
+      blob,
+      videoOriginOffsetMs,
       keystrokes: codes.map(([code, timestamp]) => ({ timestamp, key: code, code })),
       homography: HOMOGRAPHY,
     },
@@ -311,5 +314,68 @@ describe('replay capture', () => {
     expect(onReplayCapture.mock.invocationCallOrder[0]).toBeLessThan(
       onComplete.mock.invocationCallOrder[0]
     );
+  });
+});
+
+describe('video origin offset', () => {
+  it.each([
+    [-50, 250],
+    [0, 200],
+    [50, 150],
+  ])('offset %d picks video frame %d for a keystroke at 200', async (offset, videoMs) => {
+    const onReplayCapture = vi.fn<(fixture: ReplayFixture) => void>();
+    const { onComplete } = start([['KeyA', 200]], onReplayCapture, offset);
+    await reply();
+    const captured = [100, 150, 200, 250].filter((t) => present(t).decision === 'capture');
+    expect(captured).toEqual([videoMs]);
+    // The worker keeps raw video time; the crop fallback still matches on it.
+    expect(worker.detects[0]).toMatchObject({ timestamp: videoMs });
+    worker.emit(result('expected', videoMs, 100));
+    expect(worker.detects[1]).toMatchObject({ requestId: 'other', timestamp: videoMs });
+    worker.emit(result('other', videoMs, 1100, KEY_A, 8));
+    source.onEnded();
+
+    const data = onComplete.mock.calls[0][0];
+    expect(data.videoOriginOffsetMs).toBe(offset);
+    expect(data.frames.map((f) => f.timestamp)).toEqual([200]);
+    expect(data.keystrokes[0]).toMatchObject({ timestamp: 200, predictedFinger: 'RightIndex' });
+    const fixture = onReplayCapture.mock.calls[0][0];
+    expect(fixture.videoOriginOffsetMs).toBe(offset);
+    expect(fixture.frames.map((f) => f.timestamp)).toEqual([200]);
+  });
+
+  it.each([-50, 50])('replay does not apply offset %d a second time', async (offset) => {
+    const onReplayCapture = vi.fn<(fixture: ReplayFixture) => void>();
+    const { onComplete } = start([['KeyA', 200], ['KeyA', 260]], onReplayCapture, offset);
+    await reply(false);
+    present(200 - offset);
+    worker.emit(result('full', 200 - offset, 100, KEY_A));
+    present(260 - offset);
+    worker.emit(result('full', 260 - offset, 1100, KEY_A, 8));
+    source.onEnded();
+
+    const data = onComplete.mock.calls[0][0];
+    expect(data.keystrokes.map((k) => k.predictedFinger)).toEqual(['LeftPinky', 'RightIndex']);
+    const fixture = parseReplayFixture(JSON.parse(JSON.stringify(onReplayCapture.mock.calls[0][0])));
+    const replayed = replaySession(fixture);
+    expect(replayed.frames).toEqual(data.frames);
+    expect(replayed.keystrokes).toEqual(data.keystrokes);
+  });
+
+  it('stays absent when unmeasured', async () => {
+    const onReplayCapture = vi.fn<(fixture: ReplayFixture) => void>();
+    const { onComplete } = start([['KeyA', 200]], onReplayCapture);
+    await reply(false);
+    present(200);
+    worker.emit(result('full', 200, 100, KEY_A));
+    source.onEnded();
+    expect(onComplete.mock.calls[0][0]).not.toHaveProperty('videoOriginOffsetMs');
+    expect(onReplayCapture.mock.calls[0][0]).not.toHaveProperty('videoOriginOffsetMs');
+    expect(onComplete.mock.calls[0][0].frames[0].timestamp).toBe(200);
+  });
+
+  it('is attached when there is no video', () => {
+    const { onComplete } = start([['KeyA', 200]], undefined, -40, null);
+    expect(onComplete.mock.calls[0][0].videoOriginOffsetMs).toBe(-40);
   });
 });
