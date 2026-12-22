@@ -28,6 +28,12 @@
   font-family: monospace;
 }
 
+.cpu-delegate-note {
+  color: var(--color-warning);
+  font-size: 11px;
+  text-align: center;
+}
+
 .loading-message {
   position: absolute;
   top: 50%;

@@ -67,6 +67,7 @@ vi.mock('../../utils/handTracker', () => ({
   HandTracker: {
     getInstance: () => ({
       initialize: async () => {},
+      getDelegate: () => 'GPU',
       detectForVideo: () => ({ landmarks: detector.landmarks }),
     }),
   },
@@ -318,7 +319,7 @@ describe.each(['requestVideoFrameCallback', 'getVideoPlaybackQuality'] as const)
       const canvasRef = {
         current: { width: WIDTH, height: HEIGHT, getContext: () => context } as unknown as HTMLCanvasElement,
       };
-      const stable = { captured: [], setPreviewPointers: () => {}, setIsReady: () => {}, setModelError: () => {} };
+      const stable = { captured: [], setPreviewPointers: () => {}, setIsReady: () => {}, setModelError: () => {}, setDelegate: () => {} };
       const showToast = vi.fn();
       const render = () =>
         runtime.render(() => {

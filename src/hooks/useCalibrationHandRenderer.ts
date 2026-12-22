@@ -3,6 +3,7 @@ import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { DrawingUtils, HandLandmarker } from '@mediapipe/tasks-vision';
 import type { NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { HandTracker } from '../utils/handTracker';
+import type { HandLandmarkerDelegate } from '../infra/createHandLandmarker';
 import { mapMediaPipeResults } from '../utils/mediapipeUtils';
 import { createVideoFrameGate } from '../infra/videoFrameGate';
 import type { VideoFrameGate } from '../infra/videoFrameGate';
@@ -31,6 +32,7 @@ interface UseCalibrationHandRendererOptions {
   setPreviewPointers: Dispatch<SetStateAction<Point[]>>;
   setIsReady: Dispatch<SetStateAction<boolean>>;
   setModelError: Dispatch<SetStateAction<string | null>>;
+  setDelegate: Dispatch<SetStateAction<HandLandmarkerDelegate | null>>;
 }
 
 export function useCalibrationHandRenderer({
@@ -45,6 +47,7 @@ export function useCalibrationHandRenderer({
   setPreviewPointers,
   setIsReady,
   setModelError,
+  setDelegate,
 }: UseCalibrationHandRendererOptions) {
   const isMirroredRef = useRef(isMirrored);
   const capturedRef = useRef(captured);
@@ -89,6 +92,7 @@ export function useCalibrationHandRenderer({
         await tracker.initialize();
         if (!isMounted) return;
         setIsReady(true);
+        setDelegate(tracker.getDelegate());
       } catch (err) {
         if (!isMounted) return;
         console.error('Failed to init HandTracker in Calibration', err);
@@ -236,7 +240,7 @@ export function useCalibrationHandRenderer({
       frameGate?.dispose();
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
     };
-  }, [canvasRef, setIsReady, setModelError, setPreviewPointers, videoRef]);
+  }, [canvasRef, setDelegate, setIsReady, setModelError, setPreviewPointers, videoRef]);
 
   return null;
 }

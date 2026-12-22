@@ -21,6 +21,3 @@ export function createHandLandmarkerOptions(
     minTrackingConfidence: 0.5,
   };
 }
-
-export const HAND_LANDMARKER_OPTIONS: HandLandmarkerOptions =
-  createHandLandmarkerOptions('GPU');

@@ -143,6 +143,8 @@ export const translations: Record<Lang, Record<string, string>> = {
     'compat.issue.unconfirmed-recording-format': 'No preferred recording format was confirmed. The browser default will be tried; if recording fails, use "Instant on keypress" mode.',
     'compat.issue.no-gpu': 'WebGL2 is not fully available, so GPU inference may not work. Analysis or calibration may be slow or fail; enable hardware acceleration if you can.',
     'compat.issue.no-video-frame-callback': 'requestVideoFrameCallback is unavailable, so frame timing during analysis is less precise.',
+    'worker.cpuNote': 'GPU is unavailable, so the CPU is used. Hand tracking may be slower.',
+    'calibration.modelErrorHint': 'Could not load the hand-tracking model. Check your network connection and reload the page.',
   },
   ja: {
     'nav.calibration': 'キャリブレーション',
@@ -286,5 +288,7 @@ export const translations: Record<Lang, Record<string, string>> = {
     'compat.issue.unconfirmed-recording-format': '優先する録画形式を確認できませんでした。ブラウザ既定の形式を試します。録画に失敗する場合は「打鍵時即時」モードを使ってください。',
     'compat.issue.no-gpu': 'WebGL2 が完全には利用できないため、GPU 推論が使えない可能性があります。解析やキャリブレーションが遅くなるか失敗することがあります。可能ならハードウェアアクセラレーションを有効にしてください。',
     'compat.issue.no-video-frame-callback': 'requestVideoFrameCallback が利用できないため、解析時のフレーム時刻の精度が下がります。',
+    'worker.cpuNote': 'GPU が使えないため CPU で実行しています。ハンドトラッキングが遅くなる場合があります。',
+    'calibration.modelErrorHint': 'ハンドトラッキングのモデルを読み込めませんでした。ネットワーク接続を確認してページを再読み込みしてください。',
   },
 };
