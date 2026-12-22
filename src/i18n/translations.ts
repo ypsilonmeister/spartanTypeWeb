@@ -7,6 +7,10 @@ export const translations: Record<Lang, Record<string, string>> = {
     'nav.dashboard': 'Dashboard',
     'nav.langToggleHint': 'Switch to Japanese',
 
+    'trainer.cameraMismatch.sourceLocal': '⚠️ Calibrated with the built-in camera. Switch back to it or recalibrate.',
+    'trainer.cameraMismatch.sourceRemote': '⚠️ Calibrated with the phone camera. Switch back to it or recalibrate.',
+    'trainer.cameraMismatch.aspect': '⚠️ The camera aspect ratio differs from calibration ({{calibrated}} → {{current}}). Please recalibrate.',
+    'trainer.recalibrate': 'Recalibrate',
     'trainer.calibrationActive': '✓ Calibration active',
     'trainer.practiceCategory': 'Practice Category',
     'trainer.analysisMode': 'Analysis Mode',
@@ -135,6 +139,10 @@ export const translations: Record<Lang, Record<string, string>> = {
     'nav.dashboard': 'ダッシュボード',
     'nav.langToggleHint': '英語に切り替え',
 
+    'trainer.cameraMismatch.sourceLocal': '⚠️ 内蔵カメラでキャリブレーションしています。内蔵カメラに戻すか、再キャリブレーションしてください。',
+    'trainer.cameraMismatch.sourceRemote': '⚠️ スマホカメラでキャリブレーションしています。スマホカメラに戻すか、再キャリブレーションしてください。',
+    'trainer.cameraMismatch.aspect': '⚠️ カメラの縦横比がキャリブレーション時と違います（{{calibrated}} → {{current}}）。再キャリブレーションしてください。',
+    'trainer.recalibrate': '再キャリブレーション',
     'trainer.calibrationActive': '✓ キャリブレーション有効',
     'trainer.practiceCategory': '練習カテゴリ',
     'trainer.analysisMode': '解析モード',

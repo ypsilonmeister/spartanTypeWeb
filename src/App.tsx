@@ -89,6 +89,7 @@ function MainApp() {
             calibrationCameraSource={calibrationCameraSource}
             calibrationQuality={calibrationQuality}
             onSessionComplete={actions.handleSessionComplete}
+            onRecalibrate={actions.showCalibration}
           />
         )}
 

@@ -54,4 +54,27 @@ describe('TrainerControls', () => {
     expect(html).toContain('<button disabled="" class="trainer-record-btn">trainer.startBtn</button>');
     expect(html).not.toContain('cam-source');
   });
+
+  const cameraMismatch = { reason: 'aspect' as const };
+
+  it('shows the mismatch with Recalibrate and disables start', () => {
+    const html = renderControls({ cameraMismatch });
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('trainer.cameraMismatch.aspect');
+    expect(html).toContain('trainer.recalibrate');
+    expect(html).not.toContain('trainer.calibrationActive');
+    expect(html).toContain('<button disabled="" class="trainer-record-btn">trainer.startBtn</button>');
+  });
+
+  it('keeps Stop enabled and hides Recalibrate while recording', () => {
+    const html = renderControls({
+      cameraMismatch,
+      isRecording: true,
+      analysisMode: 'realtime',
+      isWorkerReady: false,
+    });
+    expect(html).toContain('role="alert"');
+    expect(html).not.toContain('trainer.recalibrate');
+    expect(html).toContain('<button class="trainer-record-btn is-recording">trainer.stopBtn</button>');
+  });
 });
