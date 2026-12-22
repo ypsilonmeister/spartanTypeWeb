@@ -12,7 +12,7 @@ type Props = Parameters<typeof CompatibilityNotice>[0];
 
 const LIMITED: CompatibilityReport = {
   level: 'limited',
-  issues: [{ id: 'no-gpu', severity: 'limitation' }],
+  issues: [{ id: 'no-video-frame-callback', severity: 'limitation' }],
 };
 const BLOCKED: CompatibilityReport = {
   level: 'blocked',
@@ -44,7 +44,7 @@ describe('CompatibilityNotice', () => {
   it('shows a dismissible status notice when limited', () => {
     const html = render();
     expect(html).toContain('role="status"');
-    expect(html).toContain('compat.issue.no-gpu');
+    expect(html).toContain('compat.issue.no-video-frame-callback');
     expect(html).toContain('compat.dismiss');
     expect(render({ dismissed: true })).toBe('');
   });

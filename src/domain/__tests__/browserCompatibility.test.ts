@@ -36,8 +36,8 @@ describe('evaluateCompatibility', () => {
     [{ mediaRecorder: false }, 'no-recording', 'limitation'],
     [{ canvasCaptureStream: false }, 'no-recording', 'limitation'],
     [{ recordingMimeType: null }, 'unconfirmed-recording-format', 'limitation'],
-    [{ webgl2: false }, 'no-gpu', 'limitation'],
-    [{ offscreenWebgl2: false }, 'no-gpu', 'limitation'],
+    [{ webgl2: false }, 'no-gpu', 'blocker'],
+    [{ offscreenWebgl2: false }, 'no-gpu', 'blocker'],
     [{ videoFrameCallback: false }, 'no-video-frame-callback', 'limitation'],
   ])('%o gives %s (%s)', (overrides, id, severity) => {
     expect(evaluate(overrides)).toEqual({
@@ -57,6 +57,6 @@ describe('evaluateCompatibility', () => {
   });
 
   it('is blocked when a blocker and a limitation coexist', () => {
-    expect(evaluate({ worker: false, webgl2: false }).level).toBe('blocked');
+    expect(evaluate({ worker: false, videoFrameCallback: false }).level).toBe('blocked');
   });
 });

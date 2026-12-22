@@ -73,7 +73,9 @@ export function evaluateCompatibility(f: BrowserFeatures): CompatibilityReport {
     limitation('unconfirmed-recording-format');
   }
 
-  if (!(f.webgl2 && f.offscreenWebgl2)) limitation('no-gpu');
+  // MediaPipe needs WebGL2 even on the CPU delegate: without it init succeeds
+  // but every detection throws (checked in Chromium, calibration and worker).
+  if (!(f.webgl2 && f.offscreenWebgl2)) blocker('no-gpu');
   if (!f.videoFrameCallback) limitation('no-video-frame-callback');
 
   const level: CompatibilityLevel = issues.some((i) => i.severity === 'blocker')
