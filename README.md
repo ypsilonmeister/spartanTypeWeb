@@ -77,6 +77,7 @@ npm install
 | `npm run preview` | Preview the production build locally |
 | `npm run lint` | Lint with ESLint |
 | `npm test` | Run the Vitest test suite |
+| `npm run replay:metrics -- <fixture.json>` | Finger-judgement metrics from labelled replay data ([docs](docs/replay-harness.md)) |
 
 Then open the URL Vite prints (typically `http://localhost:5173`).
 

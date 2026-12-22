@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
+import { computeCalibrationHomography } from '../domain/calibrationHomography';
 import {
   applyCalibrationHomography,
   landmarkToScreen,
@@ -15,7 +16,7 @@ import {
   summarizeSamples,
 } from '../domain/calibrationCapture';
 import type { CaptureSample } from '../domain/calibrationCapture';
-import { assessCalibration, solveCalibration } from '../domain/calibrationQuality';
+import { assessCalibration } from '../domain/calibrationQuality';
 import {
   FINGERTIP_LANDMARK,
   HOME_ANCHORS,
@@ -77,7 +78,13 @@ export function useCalibrationCapture({
 
   const computedHomography = useMemo<CalibrationHomography | null>(() => {
     if (phase !== 'complete') return null;
-    return solveCalibration(captured, !!activeLayout.isSplit);
+
+    try {
+      return computeCalibrationHomography(captured, !!activeLayout.isSplit);
+    } catch (e) {
+      console.error('Failed to compute homography', e);
+      return null;
+    }
   }, [captured, phase, activeLayout.isSplit]);
 
   const assessment = useMemo(

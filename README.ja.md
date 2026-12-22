@@ -77,6 +77,7 @@ npm install
 | `npm run preview` | プロダクションビルドをローカルでプレビュー |
 | `npm run lint` | ESLint によるコード検査 |
 | `npm test` | Vitest によるテストスイート実行 |
+| `npm run replay:metrics -- <fixture.json>` | 正解ラベル付きリプレイデータから指判定の指標を出力（[docs](docs/replay-harness.md)） |
 
 起動後、Viteが表示するURL（通常 `http://localhost:5173`）にアクセスしてください。
 

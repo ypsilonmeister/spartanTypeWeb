@@ -3,15 +3,17 @@ import type { UnanalyzedSessionData, SessionData } from '../../types/session';
 import { useWorker } from '../../hooks/useWorker';
 import { useLanguage } from '../../hooks/useLanguage';
 import type { KeyboardLayout } from '../../types/kle';
+import type { ReplayFixture } from '../../types/replay';
 import { runOfflineAnalysis } from '../../infra/offlineAnalyzer';
 
 interface AnalysisPhaseProps {
   unanalyzedData: UnanalyzedSessionData;
   layout: KeyboardLayout;
   onAnalysisComplete: (data: SessionData) => void;
+  onReplayCapture?: (fixture: ReplayFixture) => void;
 }
 
-export const AnalysisPhase: React.FC<AnalysisPhaseProps> = ({ unanalyzedData, layout, onAnalysisComplete }) => {
+export const AnalysisPhase: React.FC<AnalysisPhaseProps> = ({ unanalyzedData, layout, onAnalysisComplete, onReplayCapture }) => {
   const { t } = useLanguage();
   const { worker, isWorkerReady, workerError } = useWorker();
   const [progress, setProgress] = useState(0);
@@ -41,6 +43,7 @@ export const AnalysisPhase: React.FC<AnalysisPhaseProps> = ({ unanalyzedData, la
         if (nextStatus) setStatus(nextStatus);
       },
       onComplete: onAnalysisComplete,
+      onReplayCapture,
     });
 
     return () => {
@@ -49,7 +52,7 @@ export const AnalysisPhase: React.FC<AnalysisPhaseProps> = ({ unanalyzedData, la
       isAnalyzing.current = false;
       run.cancel();
     };
-  }, [isWorkerReady, worker, unanalyzedData, layout, onAnalysisComplete]);
+  }, [isWorkerReady, worker, unanalyzedData, layout, onAnalysisComplete, onReplayCapture]);
 
   if (!unanalyzedData.blob) {
     return (

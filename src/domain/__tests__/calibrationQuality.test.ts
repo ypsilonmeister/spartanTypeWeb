@@ -8,7 +8,8 @@ import {
 } from '../../utils/calibrationAnchors';
 import type { ResolvedAnchor } from '../../utils/calibrationAnchors';
 import { applyHomography } from '../../utils/homography';
-import { MAX_RESIDUAL_U, assessCalibration, solveCalibration } from '../calibrationQuality';
+import { MAX_RESIDUAL_U, assessCalibration } from '../calibrationQuality';
+import { computeCalibrationHomography } from '../calibrationHomography';
 import { applyCalibrationHomography } from '../handGeometry';
 import type { CapturedPoint } from '../../types/calibrationFlow';
 import type { Point } from '../../types/geometry';
@@ -39,7 +40,7 @@ describe('assessCalibration', () => {
   it.each(['us-standard', 'us-split', 'split-36'] as const)('is ~0 for an exact projection (%s)', (id) => {
     const layout = layoutOf(id);
     const points = capture(anchorsOf(layout));
-    const h = solveCalibration(points, !!layout.isSplit)!;
+    const h = computeCalibrationHomography(points, !!layout.isSplit)!;
     const { quality } = assessCalibration(h, points)!;
     expect(quality.maxResidualU).toBeLessThan(1e-6);
     expect(quality.passed).toBe(true);
@@ -52,7 +53,7 @@ describe('assessCalibration', () => {
     const points = capture(anchorsOf(layout));
     const i = points.findIndex((p) => p.anchor.display === '4');
     points[i] = { ...points[i], camera: { x: points[i].camera.x + 40, y: points[i].camera.y }, adjusted: true };
-    const { quality, worst } = assessCalibration(solveCalibration(points, true)!, points)!;
+    const { quality, worst } = assessCalibration(computeCalibrationHomography(points, true)!, points)!;
     expect(quality.maxResidualU).toBeGreaterThan(MAX_RESIDUAL_U);
     expect(quality.passed).toBe(false);
     expect(quality.manuallyAdjusted).toBe(true);
@@ -64,7 +65,7 @@ describe('assessCalibration', () => {
   });
 
   it('has no solution with too few points', () => {
-    expect(solveCalibration(capture(anchorsOf(layoutOf('us-standard'))).slice(0, 3), false)).toBeNull();
+    expect(computeCalibrationHomography(capture(anchorsOf(layoutOf('us-standard'))).slice(0, 3), false)).toBeNull();
   });
 });
 
@@ -82,7 +83,7 @@ describe('noise regression (3px, seeded)', () => {
     const noise = gaussian(12345);
     const errors: number[] = [];
     for (let trial = 0; trial < 1000; trial++) {
-      const h = solveCalibration(capture(anchors, noise), !!layout.isSplit);
+      const h = computeCalibrationHomography(capture(anchors, noise), !!layout.isSplit);
       if (!h) continue;
       const middle = layout.width / 2;
       for (const k of keys) {

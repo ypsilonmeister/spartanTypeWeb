@@ -14,6 +14,7 @@ import {
   type CropRect,
 } from '../domain/frameCrop';
 import type { KeyboardLayout } from '../types/kle';
+import type { ReplayFixture, ReplayFrame } from '../types/replay';
 import type { HandData, HandSide, SessionData, UnanalyzedSessionData } from '../types/session';
 import { mapMediaPipeResults } from '../utils/mediapipeUtils';
 import type { DetectRequest, SetOptionsRequest, WorkerResponse } from './workerProtocol';
@@ -87,6 +88,8 @@ interface OfflineAnalysisOptions {
   canvas: HTMLCanvasElement;
   onProgress: (progress: OfflineAnalysisProgress) => void;
   onComplete: (data: SessionData) => void;
+  /** 指定時のみランドマーク列を保持し、onComplete の直前にリプレイ用データとして渡す。 */
+  onReplayCapture?: (fixture: ReplayFixture) => void;
 }
 
 export interface OfflineAnalysisRun {
@@ -102,6 +105,7 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
     canvas,
     onProgress,
     onComplete,
+    onReplayCapture,
   } = options;
 
   const profiler = createAnalysisProfiler();
@@ -135,6 +139,7 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
 
   session.startSession();
 
+  const capturedFrames: ReplayFrame[] = [];
   let cancelled = false;
   let pendingFrames = 0;
   let frameCounter = 0;
@@ -217,6 +222,19 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
       const parsed = profiler.measure('finalize.parseJson', () => JSON.parse(exported));
       profiler.count('session.loggedFrames', session.getFrames().length);
       profiler.report('offline analysis');
+      onReplayCapture?.({
+        version: 1,
+        provenance: 'recorded',
+        description: 'recorded capture (add camera angle, lighting and keyboard)',
+        layout,
+        homography: unanalyzedData.homography,
+        calibrationCameraSize: unanalyzedData.calibrationCameraSize,
+        frameSize: { width: canvas.width, height: canvas.height },
+        isMirrored: mirror,
+        frames: capturedFrames,
+        keystrokes: unanalyzedData.keystrokes.map(({ timestamp, key, code }) => ({ timestamp, key, code })),
+        labels: null,
+      });
       onComplete(parsed);
     } else {
       profiler.report('offline analysis (cancelled)');
@@ -249,6 +267,7 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
     profiler.measure('postprocess.processFrame', () => {
       session.processFrame(hands, timestamp, canvas.width, canvas.height, mirror);
     });
+    if (onReplayCapture) capturedFrames.push({ timestamp, hands });
   };
 
   /**
