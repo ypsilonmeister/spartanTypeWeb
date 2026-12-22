@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ScoreSummary } from '../ScoreSummary';
 import { KeyboardHeatmap } from '../KeyboardHeatmap';
 import { HabitAnalyzer } from '../HabitAnalyzer';
+import { LAYOUT_PRESETS } from '../../../assets/layoutTemplates';
+import { parseKLE } from '../../../utils/kleParser';
 import { summarizeKeystrokes } from '../../../domain/keystrokeStats';
 import type { KeyboardLayout } from '../../../types/kle';
 import type { KeystrokeLog } from '../../../types/session';
@@ -66,5 +68,25 @@ describe('HabitAnalyzer thresholds', () => {
       );
     expect(habits(threshold)).not.toContain(label);
     expect(habits(threshold + 1)).toContain(label);
+  });
+});
+
+describe('KeyboardHeatmap on the JIS preset', () => {
+  const { data, codes, isSplit } = LAYOUT_PRESETS['jis-standard'];
+  const jis = parseKLE(data, isSplit, codes);
+
+  /** Legend of every key that carries an error rate, in layout order. */
+  const marked = (code: string) => {
+    const stats = summarizeKeystrokes([{ ...stroke(false), code }]);
+    const html = renderToStaticMarkup(<KeyboardHeatmap layout={jis} byCode={stats.byCode} />);
+    return [...html.matchAll(/heatmap-key-label">([^<]*)<\/div><div class="heatmap-key-stat/g)].map((m) => m[1]);
+  };
+
+  it('marks @ and not [ for BracketLeft', () => {
+    expect(marked('BracketLeft')).toEqual(['@']);
+  });
+
+  it('marks only one Shift for ShiftLeft', () => {
+    expect(marked('ShiftLeft')).toEqual(['Shift']);
   });
 });

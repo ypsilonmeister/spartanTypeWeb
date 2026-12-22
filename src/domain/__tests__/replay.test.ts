@@ -158,3 +158,22 @@ describe('applyLabels', () => {
     expect(() => applyLabels(capture, plan)).toThrow(message);
   });
 });
+
+describe('layout key codes', () => {
+  const withCode = (code?: unknown) => ({
+    ...standardJson,
+    layout: {
+      ...standardJson.layout,
+      keys: standardJson.layout.keys.map((key, i) => (i === 0 && code !== undefined ? { ...key, code } : key)),
+    },
+  });
+
+  it('accepts a layout with or without codes', () => {
+    expect(() => parseReplayFixture(withCode())).not.toThrow();
+    expect(() => parseReplayFixture(withCode('Backquote'))).not.toThrow();
+  });
+
+  it.each([1, null, ''])('rejects the code %j', (code) => {
+    expect(() => parseReplayFixture(withCode(code))).toThrow(/layout\.keys\[0\]\.code/);
+  });
+});

@@ -83,32 +83,78 @@ export const SPLIT_36_DATA: unknown[] = [
   ]
 ];
 
+// KeyboardEvent.code of each preset key, in the same row and key order as the
+// KLE data above (modifier objects not counted). Legends cannot stand in for
+// these: e.g. the JIS "[" key sends BracketRight.
+const row = (codes: string) => codes.split(' ');
+
+const US_NUMBER_ROW = row('Backquote Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace');
+const US_TOP_ROW = row('Tab KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP BracketLeft BracketRight Backslash');
+const US_HOME_ROW = row('CapsLock KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon Quote Enter');
+const US_SHIFT_ROW = row('ShiftLeft KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash ShiftRight');
+const US_ROWS = [US_NUMBER_ROW, US_TOP_ROW, US_HOME_ROW, US_SHIFT_ROW];
+
+const JIS_ROWS = [
+  row('Backquote Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal IntlYen Backspace'),
+  row('Tab KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP BracketLeft BracketRight Enter'),
+  row('CapsLock KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon Quote Backslash'),
+  row('ShiftLeft KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash IntlRo ShiftRight'),
+];
+
+const US_STANDARD_CODES = [
+  ...US_ROWS,
+  row('ControlLeft MetaLeft AltLeft Space AltRight MetaRight ContextMenu ControlRight'),
+];
+const US_SPLIT_CODES = [
+  ...US_ROWS,
+  row('ControlLeft MetaLeft AltLeft Space Space AltRight MetaRight ControlRight'),
+];
+const JIS_STANDARD_CODES = [
+  ...JIS_ROWS,
+  row('ControlLeft MetaLeft AltLeft NonConvert Space Convert KanaMode AltRight ControlRight'),
+];
+const JIS_SPLIT_CODES = [
+  ...JIS_ROWS,
+  row('ControlLeft MetaLeft AltLeft NonConvert Space Space Convert KanaMode AltRight ControlRight'),
+];
+const SPLIT_36_CODES = [
+  row('KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP'),
+  row('KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon'),
+  row('KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash'),
+  row('Tab Space Escape Enter Backspace Delete'),
+];
+
 export type LayoutPresetId = 'us-standard' | 'jis-standard' | 'us-split' | 'jis-split' | 'split-36';
 
-export const LAYOUT_PRESETS: Record<LayoutPresetId, { name: string, data: unknown[], isSplit: boolean }> = {
+export const LAYOUT_PRESETS: Record<LayoutPresetId, { name: string, data: unknown[], codes: string[][], isSplit: boolean }> = {
   'us-standard': {
     name: 'US Standard 60%',
     data: US_60_STANDARD_DATA,
+    codes: US_STANDARD_CODES,
     isSplit: false
   },
   'jis-standard': {
     name: 'JIS Standard 60%',
     data: JIS_60_STANDARD_DATA,
+    codes: JIS_STANDARD_CODES,
     isSplit: false
   },
   'us-split': {
     name: 'US Split 60%',
     data: US_60_SPLIT_DATA,
+    codes: US_SPLIT_CODES,
     isSplit: true
   },
   'jis-split': {
     name: 'JIS Split 60%',
     data: JIS_60_SPLIT_DATA,
+    codes: JIS_SPLIT_CODES,
     isSplit: true
   },
   'split-36': {
     name: 'Split 36-key',
     data: SPLIT_36_DATA,
+    codes: SPLIT_36_CODES,
     isSplit: true
   }
 };

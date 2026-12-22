@@ -1,3 +1,5 @@
+import type { Key } from '../types/kle';
+
 /**
  * Maps physical keyboard Event.code to acceptable KLE labels.
  * Layouts in this app may use either KLE-style shifted legends ("?\n/") or
@@ -56,6 +58,14 @@ export function matchKLEKey(kleLabel: string, physicalCode: string): boolean {
 }
 
 /**
+ * Whether a layout key is the physical key `code`. A key with an explicit code
+ * (all presets) matches only that code; otherwise its legend is read as US.
+ */
+export function matchesCode(key: Pick<Key, 'label' | 'code'>, code: string): boolean {
+  return key.code !== undefined ? key.code === code : matchKLEKey(key.label, code);
+}
+
+/**
  * Maps physical keyboard Event.code to standard touch typing expected fingers.
  * Space can be pressed by either thumb.
  */
@@ -77,7 +87,8 @@ export const expectedFingerMap: Record<string, string | string[]> = {
   // Thumbs
   Space: ['LeftThumb', 'RightThumb'],
   AltLeft: 'LeftThumb', MetaLeft: 'LeftThumb',
-  AltRight: 'RightThumb', MetaRight: 'RightThumb',
+  AltRight: 'RightThumb', MetaRight: 'RightThumb', ContextMenu: 'RightThumb',
+  NonConvert: 'LeftThumb', Convert: 'RightThumb', KanaMode: 'RightThumb',
 
   // Right Index
   Digit6: 'RightIndex', Digit7: 'RightIndex', KeyY: 'RightIndex', KeyU: 'RightIndex',
@@ -93,5 +104,5 @@ export const expectedFingerMap: Record<string, string | string[]> = {
   Digit0: 'RightPinky', Minus: 'RightPinky', Equal: 'RightPinky', Backspace: 'RightPinky',
   KeyP: 'RightPinky', BracketLeft: 'RightPinky', BracketRight: 'RightPinky', Backslash: 'RightPinky',
   Semicolon: 'RightPinky', Quote: 'RightPinky', Enter: 'RightPinky', Slash: 'RightPinky',
-  ShiftRight: 'RightPinky', ControlRight: 'RightPinky'
+  ShiftRight: 'RightPinky', ControlRight: 'RightPinky', IntlYen: 'RightPinky', IntlRo: 'RightPinky'
 };
