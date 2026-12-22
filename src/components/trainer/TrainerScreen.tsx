@@ -23,7 +23,11 @@ import { TrainerControls } from './TrainerControls';
 import { GrowthTreeCanvas } from '../tree/GrowthTreeCanvas';
 import '../../styles/cameraPreview.css';
 import '../../styles/trainer.css';
-import type { CalibrationCameraSize, CalibrationHomography } from '../../types/calibration';
+import type {
+  CalibrationCameraSize,
+  CalibrationHomography,
+  CalibrationQuality,
+} from '../../types/calibration';
 
 /**
  * この幅以上で 2 カラム (キーボード | コントロール) になる。
@@ -36,6 +40,7 @@ interface TrainerScreenProps {
   layout: KeyboardLayout;
   homography: CalibrationHomography | null;
   calibrationCameraSize?: CalibrationCameraSize;
+  calibrationQuality?: CalibrationQuality;
   onSessionComplete?: (data: UnanalyzedSessionData | SessionData) => void;
 }
 
@@ -43,6 +48,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
   layout,
   homography,
   calibrationCameraSize,
+  calibrationQuality,
   onSessionComplete
 }) => {
   const engineRef = useRef<TypingSession | null>(null);
@@ -202,10 +208,11 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
       engineRef.current = new TypingSession(
         layout,
         homography,
-        calibrationCameraSize
+        calibrationCameraSize,
+        calibrationQuality
       );
     }
-  }, [homography, layout, calibrationCameraSize]);
+  }, [homography, layout, calibrationCameraSize, calibrationQuality]);
 
   useEffect(() => subscribeKeyboardCapture(({ key, code, timestamp }) => {
     const session = engineRef.current;
@@ -251,6 +258,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
             keystrokes: engineRef.current!.getRawKeystrokes(),
             homography: homography!,
             calibrationCameraSize: recordingCameraSizeRef.current ?? calibrationCameraSize,
+            calibrationQuality,
             isMirrored
           });
         }

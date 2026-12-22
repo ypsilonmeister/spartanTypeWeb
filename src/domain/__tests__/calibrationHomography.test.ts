@@ -10,6 +10,8 @@ const points = (hand: 'Left' | 'Right', scale: number, n = 4): CapturedPoint[] =
   CORNERS.slice(0, n).map(([x, y]) => ({
     anchor: { searchLabel: 'a', hand, finger: 'Pinky', display: 'A', target: { x, y } },
     camera: { x: x * scale, y: y * scale },
+    spreadU: 0,
+    sampleCount: 1,
   }));
 
 describe('computeCalibrationHomography', () => {

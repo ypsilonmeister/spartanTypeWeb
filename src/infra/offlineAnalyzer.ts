@@ -117,7 +117,8 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
   const session = new TypingSession(
     layout,
     unanalyzedData.homography,
-    unanalyzedData.calibrationCameraSize
+    unanalyzedData.calibrationCameraSize,
+    unanalyzedData.calibrationQuality
   );
 
   // 打鍵時刻 (セッション開始からの ms) と動画時刻 (先頭からの ms) は同じ原点を

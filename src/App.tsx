@@ -20,6 +20,7 @@ function MainApp() {
     layout,
     homography,
     calibrationCameraSize,
+    calibrationQuality,
     unanalyzedData,
     analyzedData,
     recordingBlob,
@@ -84,6 +85,7 @@ function MainApp() {
             layout={layout}
             homography={homography}
             calibrationCameraSize={calibrationCameraSize}
+            calibrationQuality={calibrationQuality}
             onSessionComplete={actions.handleSessionComplete}
           />
         )}

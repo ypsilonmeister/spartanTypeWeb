@@ -2,7 +2,11 @@ import { useCallback, useMemo, useReducer } from 'react';
 import type { LayoutPresetId } from '../assets/layoutTemplates';
 import { useKeyboardLayout } from './useKeyboardLayout';
 import { loadCalibration, saveCalibration } from '../utils/calibrationStorage';
-import type { CalibrationCameraSize, CalibrationHomography } from '../types/calibration';
+import type {
+  CalibrationCameraSize,
+  CalibrationHomography,
+  CalibrationQuality,
+} from '../types/calibration';
 import type { SessionData, UnanalyzedSessionData } from '../types/session';
 
 export type AppMode = 'calibration' | 'trainer' | 'dashboard';
@@ -11,6 +15,7 @@ interface AppSessionState {
   layoutPresetId: LayoutPresetId | 'custom';
   homography: CalibrationHomography | null;
   calibrationCameraSize?: CalibrationCameraSize;
+  calibrationQuality?: CalibrationQuality;
   mode: AppMode;
   unanalyzedData: UnanalyzedSessionData | null;
   analyzedData: SessionData | null;
@@ -25,6 +30,7 @@ interface CalibrationCompletePayload {
   cameraSize?: CalibrationCameraSize;
   customData?: unknown;
   customIsSplit?: boolean;
+  calibrationQuality?: CalibrationQuality;
 }
 
 type AppSessionAction =
@@ -43,6 +49,7 @@ function createInitialState(): AppSessionState {
     layoutPresetId: savedConfig ? (savedConfig.layoutPresetId as LayoutPresetId | 'custom') : 'us-standard',
     homography: savedConfig ? savedConfig.homography : null,
     calibrationCameraSize: savedConfig?.cameraSize,
+    calibrationQuality: savedConfig?.calibrationQuality,
     mode: savedConfig ? 'trainer' : 'calibration',
     unanalyzedData: null,
     analyzedData: null,
@@ -82,6 +89,7 @@ function reducer(state: AppSessionState, action: AppSessionAction): AppSessionSt
         layoutPresetId: action.payload.presetId as LayoutPresetId | 'custom',
         homography: action.payload.calibration,
         calibrationCameraSize: action.payload.cameraSize,
+        calibrationQuality: action.payload.calibrationQuality,
         customLayoutData:
           action.payload.customData !== undefined
             ? action.payload.customData
@@ -146,7 +154,8 @@ export function useAppSession() {
     calibration: CalibrationHomography,
     cameraSize?: CalibrationCameraSize,
     customData?: unknown,
-    customIsSplit?: boolean
+    customIsSplit?: boolean,
+    calibrationQuality?: CalibrationQuality
   ) => {
     saveCalibration({
       layoutPresetId: presetId,
@@ -154,10 +163,11 @@ export function useAppSession() {
       cameraSize,
       customLayoutData: customData,
       customLayoutIsSplit: customIsSplit,
+      calibrationQuality,
     });
     dispatch({
       type: 'calibrationComplete',
-      payload: { presetId, calibration, cameraSize, customData, customIsSplit },
+      payload: { presetId, calibration, cameraSize, customData, customIsSplit, calibrationQuality },
     });
   }, []);
 

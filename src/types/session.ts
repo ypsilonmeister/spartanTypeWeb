@@ -1,5 +1,5 @@
 import type { Point } from './geometry';
-import type { CalibrationHomography, CalibrationCameraSize } from './calibration';
+import type { CalibrationHomography, CalibrationCameraSize, CalibrationQuality } from './calibration';
 
 export type HandSide = 'Left' | 'Right';
 
@@ -26,6 +26,7 @@ export interface KeystrokeLog {
 export interface SessionData {
   homography: CalibrationHomography;
   calibrationCameraSize?: CalibrationCameraSize;
+  calibrationQuality?: CalibrationQuality;
   frames: FrameLog[];
   keystrokes: KeystrokeLog[];
 }
@@ -36,5 +37,6 @@ export interface UnanalyzedSessionData {
   keystrokes: KeystrokeLog[];
   homography: CalibrationHomography;
   calibrationCameraSize?: CalibrationCameraSize;
+  calibrationQuality?: CalibrationQuality;
   isMirrored?: boolean;
 }

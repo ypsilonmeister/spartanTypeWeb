@@ -86,3 +86,70 @@ export interface ResolvedAnchor extends AnchorSpec {
 export function resolveAnchors(layout: KeyboardLayout, specs: AnchorSpec[]): ResolvedAnchor[] {
   return specs.map((spec) => ({ ...spec, target: findKeyCenter(layout, spec.searchLabel) }));
 }
+
+/** 1 つのアンカーを識別するキー (分割配列は左右に同じラベルの Space を持つ)。 */
+export function anchorId(anchor: AnchorSpec): string {
+  return `${anchor.hand}:${anchor.finger}:${anchor.searchLabel}`;
+}
+
+const keyCenter = (k: Key): Point => ({ x: k.x + k.w / 2, y: k.y + k.h / 2 });
+
+const hasExactLabel = (k: Key, label: string): boolean =>
+  k.label.toLowerCase().split('\n').includes(label);
+
+/**
+ * 分割配列で片手ぶんに追加するアンカー (上段の人差し指・数字段・親指) を含めた並び。
+ * 追加分は完全一致で、その手の側にあるキーだけを採用する。無いキーは飛ばす。
+ */
+function splitSideAnchors(layout: KeyboardLayout, hand: HandSide): ResolvedAnchor[] {
+  const isLeft = hand === 'Left';
+  const corners = resolveAnchors(layout, isLeft ? LEFT_CORNER_ANCHORS : RIGHT_CORNER_ANCHORS);
+
+  const f = findKeyCenter(layout, 'f');
+  const j = findKeyCenter(layout, 'j');
+  if (!f || !j) return corners;
+  const middle = (f.x + j.x) / 2;
+  const sideKeys = layout.keys.filter((k) => (isLeft ? keyCenter(k).x < middle : keyCenter(k).x > middle));
+
+  const extras: ResolvedAnchor[] = [];
+  for (const label of isLeft ? ['r', '4'] : ['u', '7']) {
+    const key = sideKeys.find((k) => hasExactLabel(k, label));
+    if (!key) continue;
+    extras.push({
+      searchLabel: label,
+      hand,
+      finger: 'Index',
+      display: label.toUpperCase(),
+      target: keyCenter(key),
+    });
+  }
+
+  const bottom = corners[1]?.target;
+  if (bottom) {
+    const indexX = (isLeft ? f : j).x;
+    const thumbKeys = sideKeys.filter((k) => k.label.trim() !== '' && keyCenter(k).y > bottom.y + 0.5);
+    const thumb =
+      thumbKeys.find((k) => hasExactLabel(k, 'space')) ??
+      [...thumbKeys].sort((a, b) => Math.abs(keyCenter(a).x - indexX) - Math.abs(keyCenter(b).x - indexX))[0];
+    if (thumb) {
+      const display = thumb.label.split('\n')[0];
+      extras.push({
+        searchLabel: display.toLowerCase(),
+        hand,
+        finger: 'Thumb',
+        display,
+        target: keyCenter(thumb),
+      });
+    }
+  }
+
+  return [...corners, ...extras];
+}
+
+/** ホームの次に 1 キーずつ取得するアンカーの順番。手ごとにまとめて移動を減らす。 */
+export function buildStepAnchors(layout: KeyboardLayout): ResolvedAnchor[] {
+  if (!layout.isSplit) {
+    return resolveAnchors(layout, [...LEFT_CORNER_ANCHORS, ...RIGHT_CORNER_ANCHORS]);
+  }
+  return [...splitSideAnchors(layout, 'Left'), ...splitSideAnchors(layout, 'Right')];
+}

@@ -150,6 +150,56 @@
   transition: background 0.2s;
 }
 
+.calibration-step-label.is-warning,
+.calibration-step-title.is-warning {
+  color: #ffc857;
+}
+
+.calibration-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.calibration-capture-status {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  color: #00adb5;
+  margin: 0 0 1rem;
+}
+
+.calibration-countdown {
+  font-size: 2.5rem;
+  font-weight: bold;
+  line-height: 1;
+}
+
+.calibration-residual-summary {
+  color: #ccc;
+  font-size: 0.95rem;
+  margin: 0 0 0.5rem;
+}
+
+.calibration-residual-list {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: 0.25rem 0.8rem;
+  padding: 0;
+  margin: 0 0 1rem;
+  color: #aaa;
+  font-size: 0.8rem;
+}
+
+.calibration-residual-list li {
+  display: flex;
+  justify-content: space-between;
+}
+
+.calibration-residual-list li.is-over {
+  color: #ffc857;
+}
+
 .calibration-action-stack {
   display: flex;
   flex-direction: column;

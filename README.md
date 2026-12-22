@@ -25,7 +25,7 @@ Tracks the 21 3D hand/finger landmarks from your webcam and cross-references the
 No frame-by-frame hand-tracking inference runs while you're actually typing — that would introduce jitter into your typing rhythm. Instead, a session only records the video feed and keystroke timestamps in real time. Once the session ends, video decoding and finger-form analysis run asynchronously in the background (Web Workers + WebCodecs API).
 
 ### 3. Homography-based keyboard calibration
-A projective transformation (DLT / homography matrix) mathematically corrects for your camera's angle and the keyboard's physical placement. Calibration only requires pressing a handful of designated corner keys in sequence — camera-space coordinates are then automatically mapped onto keyboard-layout coordinates.
+A projective transformation (DLT / homography matrix) mathematically corrects for your camera's angle and the keyboard's physical placement. Calibration captures your eight home-row fingers, then a few designated keys one at a time (split layouts add the index keys on the top and number rows and a thumb key per hand). Each capture runs after a 3-second countdown, takes the median of about a second of video, and is retried if your fingers moved. The completion screen shows the per-key error in key units, warns above 0.3U with an option to recapture the worst key, and the statistics are saved with the exported session.
 
 ### 4. Review dashboard with automatic habit labeling
 * **Error heatmap** — visualizes which keys most often get hit with the wrong finger.

@@ -5,14 +5,17 @@ import { parseKLE, parseLayoutJSON } from '../../utils/kleParser';
 import { ToastContainer } from '../common/ToastContainer';
 import type { Point } from '../../types/geometry';
 import type { LayoutPresetId } from '../../assets/layoutTemplates';
-import type { CalibrationCameraSize, CalibrationHomography } from '../../types/calibration';
+import type {
+  CalibrationCameraSize,
+  CalibrationHomography,
+  CalibrationQuality,
+} from '../../types/calibration';
 import { useCalibrationCapture } from '../../hooks/useCalibrationCapture';
 import { useToast } from '../../hooks/useToast';
 import { useKeyboardLayout } from '../../hooks/useKeyboardLayout';
 import { useLanguage } from '../../hooks/useLanguage';
 import {
   useCalibrationHandRenderer,
-  type CalibrationRawHand,
 } from '../../hooks/useCalibrationHandRenderer';
 import { CalibrationCameraPanel } from './CalibrationCameraPanel';
 import { CalibrationInteractionPanel } from './CalibrationInteractionPanel';
@@ -26,7 +29,8 @@ interface CalibrationScreenProps {
     homography: CalibrationHomography,
     cameraSize?: CalibrationCameraSize,
     customLayoutData?: unknown,
-    customLayoutIsSplit?: boolean
+    customLayoutIsSplit?: boolean,
+    calibrationQuality?: CalibrationQuality
   ) => void;
   initialCustomLayoutData?: unknown | null;
   initialCustomLayoutIsSplit?: boolean;
@@ -54,7 +58,6 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
 
   const activeLayout = useKeyboardLayout(presetId, uploadedData, uploadedIsSplit);
   const [previewPointers, setPreviewPointers] = useState<Point[]>([]);
-  const latestHandsRef = useRef<CalibrationRawHand[]>([]);
 
   const {
     phase,
@@ -63,6 +66,8 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
     captured,
     draggedPointIndex,
     computedHomography,
+    assessment,
+    captureStatus,
     highlightKeyIndices,
     homePointers,
     currentCorner,
@@ -70,6 +75,8 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
     beginCalibration,
     handleCaptureHome,
     handleCaptureCorner,
+    handleRecapture,
+    onHandsFrame,
     handleReset,
     handleCanvasMouseDown,
     handleCanvasMouseMove,
@@ -79,7 +86,6 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
     activeLayout,
     canvasRef,
     isMirrored,
-    latestHandsRef,
     showToast,
     t,
   });
@@ -92,7 +98,7 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
     computedHomography,
     captured,
     draggedPointIndex,
-    latestHandsRef,
+    onHandsFrame,
     setPreviewPointers,
     setIsReady,
     setModelError,
@@ -101,11 +107,13 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
   const handlePhysicalKeyPress = useCallback(
     (e: KeyboardEvent) => {
       if (!isReady) return;
+      if (phase !== 'home' && phase !== 'corners') return;
+      e.preventDefault();
+      // キーを押さえたまま次のステップが始まらないよう、自動リピートは無視する。
+      if (e.repeat) return;
       if (phase === 'home') {
-        e.preventDefault();
         handleCaptureHome();
-      } else if (phase === 'corners') {
-        e.preventDefault();
+      } else {
         handleCaptureCorner();
       }
     },
@@ -170,9 +178,10 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
       computedHomography,
       canvas ? { width: canvas.width, height: canvas.height } : undefined,
       presetId === 'custom' && uploadedData ? uploadedData : undefined,
-      presetId === 'custom' ? uploadedIsSplit : undefined
+      presetId === 'custom' ? uploadedIsSplit : undefined,
+      assessment?.quality
     );
-  }, [computedHomography, onComplete, presetId, uploadedData, uploadedIsSplit]);
+  }, [computedHomography, assessment, onComplete, presetId, uploadedData, uploadedIsSplit]);
 
   return (
     <div className="calibration-screen">
@@ -206,6 +215,9 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
           cornerAnchorsLength={cornerAnchors.length}
           currentCorner={currentCorner}
           cornerInstruction={cornerInstruction}
+          captureStatus={captureStatus}
+          assessment={assessment}
+          onRecapture={handleRecapture}
           onPresetChange={setPresetId}
           onUploadedIsSplitChange={setUploadedIsSplit}
           onFileUpload={handleFileUpload}
