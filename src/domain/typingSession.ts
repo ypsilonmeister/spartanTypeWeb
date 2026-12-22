@@ -6,7 +6,11 @@ import {
   applyCalibrationHomography,
 } from './handGeometry';
 import { analyzeKeystrokeAgainstTips } from './fingerAnalysis';
-import type { CalibrationCameraSize, CalibrationHomography } from '../types/calibration';
+import type {
+  CalibrationCameraSize,
+  CalibrationHomography,
+  CalibrationQuality,
+} from '../types/calibration';
 import type {
   HandData,
   FrameLog,
@@ -30,15 +34,18 @@ export class TypingSession {
   private layout: KeyboardLayout;
   private homography: CalibrationHomography;
   private calibrationCameraSize?: CalibrationCameraSize;
+  private calibrationQuality?: CalibrationQuality;
 
   constructor(
     layout: KeyboardLayout,
     homography: CalibrationHomography,
-    calibrationCameraSize?: CalibrationCameraSize
+    calibrationCameraSize?: CalibrationCameraSize,
+    calibrationQuality?: CalibrationQuality
   ) {
     this.layout = layout;
     this.homography = homography;
     this.calibrationCameraSize = calibrationCameraSize;
+    this.calibrationQuality = calibrationQuality;
   }
 
   public get isSessionActive() {
@@ -99,6 +106,7 @@ export class TypingSession {
     const data: SessionData = {
       homography: this.homography,
       calibrationCameraSize: this.calibrationCameraSize,
+      calibrationQuality: this.calibrationQuality,
       frames: this.frames,
       keystrokes: enrichedKeystrokes,
     };

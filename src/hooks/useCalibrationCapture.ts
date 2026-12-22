@@ -1,22 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { computeHomographyLS } from '../utils/homography';
 import {
   applyCalibrationHomography,
   landmarkToScreen,
   pickOuterHands,
 } from '../domain/handGeometry';
 import {
+  COUNTDOWN_SECONDS,
+  MAX_SAMPLING_MS,
+  MAX_SPREAD_U,
+  SAMPLING_MS,
+  estimatePxPerU,
+  evaluateSampling,
+  summarizeSamples,
+} from '../domain/calibrationCapture';
+import type { CaptureSample } from '../domain/calibrationCapture';
+import { assessCalibration, solveCalibration } from '../domain/calibrationQuality';
+import {
   FINGERTIP_LANDMARK,
   HOME_ANCHORS,
-  LEFT_CORNER_ANCHORS,
-  RIGHT_CORNER_ANCHORS,
-  findKeyCenter,
+  anchorId,
+  buildStepAnchors,
   resolveAnchors,
 } from '../utils/calibrationAnchors';
 import type { ResolvedAnchor } from '../utils/calibrationAnchors';
 import type { CalibrationHomography } from '../types/calibration';
-import type { CalibrationPhase, CapturedPoint } from '../types/calibrationFlow';
+import type { CalibrationPhase, CapturedPoint, CaptureStatus } from '../types/calibrationFlow';
 import type { Point } from '../types/geometry';
 import type { KeyboardLayout } from '../types/kle';
 
@@ -26,137 +35,284 @@ interface UseCalibrationCaptureOptions {
   activeLayout: KeyboardLayout;
   canvasRef: RefObject<HTMLCanvasElement | null>;
   isMirrored: boolean;
-  latestHandsRef: RefObject<RawHand[]>;
   showToast: (message: string, type?: 'success' | 'error' | 'warning') => void;
   t: (key: string, vars?: Record<string, string | number>) => string;
+}
+
+/** 進行中のキャプチャ。フレームごとの値は再レンダーを避けて ref に積む。 */
+interface ActiveCapture {
+  anchors: ResolvedAnchor[];
+  isHome: boolean;
+  cornerStep: number;
+  canvasWidth: number;
+  canvasHeight: number;
+  samples: CaptureSample[];
+  sampling: boolean;
+  minElapsed: boolean;
+  timers: ReturnType<typeof setTimeout>[];
 }
 
 export function useCalibrationCapture({
   activeLayout,
   canvasRef,
   isMirrored,
-  latestHandsRef,
   showToast,
   t,
 }: UseCalibrationCaptureOptions) {
   const [phase, setPhase] = useState<CalibrationPhase>('select');
   const [cornerStep, setCornerStep] = useState(0);
   const [captured, setCaptured] = useState<CapturedPoint[]>([]);
+  const [isRecapture, setIsRecapture] = useState(false);
+  const [captureStatus, setCaptureStatus] = useState<CaptureStatus>({ stage: 'idle' });
   const [draggedPointIndex, setDraggedPointIndex] = useState<number | null>(null);
   const draggedPointIndexRef = useRef<number | null>(null);
+  const activeRef = useRef<ActiveCapture | null>(null);
 
   useEffect(() => {
     draggedPointIndexRef.current = draggedPointIndex;
   }, [draggedPointIndex]);
 
   const homeAnchors = useMemo(() => resolveAnchors(activeLayout, HOME_ANCHORS), [activeLayout]);
-  const cornerAnchors = useMemo(
-    () => resolveAnchors(activeLayout, [...LEFT_CORNER_ANCHORS, ...RIGHT_CORNER_ANCHORS]),
-    [activeLayout]
-  );
+  const cornerAnchors = useMemo(() => buildStepAnchors(activeLayout), [activeLayout]);
 
   const computedHomography = useMemo<CalibrationHomography | null>(() => {
     if (phase !== 'complete') return null;
-    const valid = captured.filter((c) => c.anchor.target !== null);
-
-    try {
-      if (!activeLayout.isSplit) {
-        if (valid.length < 4) return null;
-        return computeHomographyLS(
-          valid.map((c) => c.camera),
-          valid.map((c) => c.anchor.target as Point)
-        );
-      }
-
-      const leftPts = valid.filter((c) => c.anchor.hand === 'Left');
-      const rightPts = valid.filter((c) => c.anchor.hand === 'Right');
-      if (leftPts.length < 4 || rightPts.length < 4) return null;
-
-      const leftMatrix = computeHomographyLS(
-        leftPts.map((c) => c.camera),
-        leftPts.map((c) => c.anchor.target as Point)
-      );
-      const rightMatrix = computeHomographyLS(
-        rightPts.map((c) => c.camera),
-        rightPts.map((c) => c.anchor.target as Point)
-      );
-      return leftMatrix && rightMatrix
-        ? { left: leftMatrix, right: rightMatrix, isSplit: true }
-        : null;
-    } catch (e) {
-      console.error('Failed to compute homography', e);
-      return null;
-    }
+    return solveCalibration(captured, !!activeLayout.isSplit);
   }, [captured, phase, activeLayout.isSplit]);
 
-  const captureAnchors = useCallback(
-    (anchors: ResolvedAnchor[]): CapturedPoint[] | null => {
+  const assessment = useMemo(
+    () => (computedHomography ? assessCalibration(computedHomography, captured) : null),
+    [computedHomography, captured]
+  );
+
+  const cancelCapture = useCallback(() => {
+    activeRef.current?.timers.forEach(clearTimeout);
+    activeRef.current = null;
+    setCaptureStatus({ stage: 'idle' });
+  }, []);
+
+  // ミラー切替 (PC ⇔ スマホカメラ) で座標系が混ざらないようにする。アンマウント時も兼ねる。
+  useEffect(() => () => cancelCapture(), [isMirrored, cancelCapture]);
+
+  const canvasChanged = useCallback(
+    (active: ActiveCapture) => {
       const canvas = canvasRef.current;
-      if (!canvas) return null;
-      const hands = latestHandsRef.current;
-      const sides = pickOuterHands(hands, canvas.width, isMirrored);
+      return !canvas || canvas.width !== active.canvasWidth || canvas.height !== active.canvasHeight;
+    },
+    [canvasRef]
+  );
 
-      const result: CapturedPoint[] = [];
-      const missing: string[] = [];
-      for (const anchor of anchors) {
-        const hand = anchor.hand === 'Left' ? sides.Left : sides.Right;
-        const tip = hand?.landmarks[FINGERTIP_LANDMARK[anchor.finger]];
-        const pt = tip ? landmarkToScreen(tip, canvas.width, canvas.height, isMirrored) : null;
-        if (!pt) {
-          missing.push(anchor.display);
-          continue;
-        }
-        result.push({ anchor, camera: pt });
+  const fingerName = useCallback(
+    (anchor: ResolvedAnchor) =>
+      t('calibration.fingerOfHand', {
+        hand: t(anchor.hand === 'Left' ? 'calibration.handLeft' : 'calibration.handRight'),
+        finger: t(`calibration.finger.${anchor.finger}`),
+        display: anchor.display,
+      }),
+    [t]
+  );
+
+  /** サンプルが条件を満たせば取り込む。不安定・検出不足ならそのステップに留まる。 */
+  const settleCapture = useCallback(
+    (active: ActiveCapture, elapsedMs: number) => {
+      if (activeRef.current !== active) return;
+      if (canvasChanged(active)) {
+        cancelCapture();
+        return;
       }
+      const decision = evaluateSampling(active.samples, active.anchors.length, elapsedMs);
+      if (decision.type === 'continue') return;
+      cancelCapture();
 
-      if (missing.length > 0) {
+      if (decision.type === 'too-few') {
+        showToast(t('calibration.tooFewFramesToast'), 'warning');
+        return;
+      }
+      if (decision.type === 'missing') {
+        const missing = decision.anchorIndices.map((i) => active.anchors[i].display).join(' / ');
         const hint =
-          anchors.length > 2
+          active.anchors.length > 2
             ? t('calibration.hintBothHands')
             : t('calibration.hintOneHand', {
-                hand: anchors[0]?.hand === 'Left' ? t('calibration.handLeft') : t('calibration.handRight'),
+                hand: t(active.anchors[0]?.hand === 'Left' ? 'calibration.handLeft' : 'calibration.handRight'),
               });
-        showToast(t('calibration.missingFingersToast', { missing: missing.join(' / '), hint }), 'warning');
-        return null;
+        showToast(t('calibration.missingFingersToast', { missing, hint }), 'warning');
+        return;
       }
-      return result;
+
+      const summaries = active.anchors.map((anchor, i) => ({
+        anchor,
+        ...summarizeSamples(decision.validSamples.map((s) => s[i])),
+      }));
+      const pxPerU = estimatePxPerU(
+        active.isHome
+          ? summaries
+          : captured.filter((c) => homeAnchors.some((h) => anchorId(h) === anchorId(c.anchor)))
+      );
+      const points: CapturedPoint[] = summaries.map(({ anchor, camera, spreadPx }) => ({
+        anchor,
+        camera,
+        // 1U を推定できない配置は後段の解が失敗するので、ここでは判定しない。
+        spreadU: pxPerU ? spreadPx / pxPerU : 0,
+        sampleCount: decision.validSamples.length,
+      }));
+
+      const unstable = points.filter((p) => p.spreadU > MAX_SPREAD_U);
+      if (unstable.length > 0) {
+        showToast(
+          t('calibration.unstableToast', {
+            fingers: unstable.map((p) => fingerName(p.anchor)).join(' / '),
+          }),
+          'warning'
+        );
+        return;
+      }
+
+      // 同じアンカーは置き換える (再取得で点が増えないように)。
+      const replaced = new Map(points.map((p) => [anchorId(p.anchor), p]));
+      const merge = (prev: CapturedPoint[]) => {
+        const next = prev.map((p) => replaced.get(anchorId(p.anchor)) ?? p);
+        const known = new Set(prev.map((p) => anchorId(p.anchor)));
+        return [...next, ...points.filter((p) => !known.has(anchorId(p.anchor)))];
+      };
+
+      if (isRecapture) {
+        setCaptured(merge);
+        setIsRecapture(false);
+        setPhase('complete');
+      } else if (active.isHome) {
+        setCaptured(points);
+        setCornerStep(0);
+        setPhase('corners');
+      } else {
+        setCaptured(merge);
+        if (active.cornerStep + 1 >= cornerAnchors.length) {
+          setPhase('complete');
+        } else {
+          setCornerStep(active.cornerStep + 1);
+        }
+      }
     },
-    [canvasRef, isMirrored, latestHandsRef, showToast, t]
+    [
+      canvasChanged,
+      cancelCapture,
+      captured,
+      cornerAnchors,
+      fingerName,
+      homeAnchors,
+      isRecapture,
+      showToast,
+      t,
+    ]
+  );
+
+  // タイマーから常に最新の state を参照する。
+  const settleRef = useRef(settleCapture);
+  useEffect(() => {
+    settleRef.current = settleCapture;
+  }, [settleCapture]);
+
+  /** 3 秒のカウントダウン後にサンプリングを始める。進行中の再トリガーは無視する。 */
+  const startCapture = useCallback(
+    (anchors: ResolvedAnchor[], isHome: boolean, step: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas || activeRef.current || anchors.length === 0) return;
+      const active: ActiveCapture = {
+        anchors,
+        isHome,
+        cornerStep: step,
+        canvasWidth: canvas.width,
+        canvasHeight: canvas.height,
+        samples: [],
+        sampling: false,
+        minElapsed: false,
+        timers: [],
+      };
+      activeRef.current = active;
+
+      const later = (ms: number, fn: () => void) => active.timers.push(setTimeout(fn, ms));
+      setCaptureStatus({ stage: 'countdown', secondsLeft: COUNTDOWN_SECONDS });
+      for (let s = 1; s < COUNTDOWN_SECONDS; s++) {
+        later(s * 1000, () =>
+          setCaptureStatus({ stage: 'countdown', secondsLeft: COUNTDOWN_SECONDS - s })
+        );
+      }
+      later(COUNTDOWN_SECONDS * 1000, () => {
+        active.sampling = true;
+        setCaptureStatus({ stage: 'sampling' });
+        later(SAMPLING_MS, () => {
+          active.minElapsed = true;
+          settleRef.current(active, SAMPLING_MS);
+        });
+        later(MAX_SAMPLING_MS, () => settleRef.current(active, MAX_SAMPLING_MS));
+      });
+    },
+    [canvasRef]
+  );
+
+  const onHandsFrame = useCallback(
+    (hands: RawHand[]) => {
+      const active = activeRef.current;
+      if (!active) return;
+      if (canvasChanged(active)) {
+        cancelCapture();
+        return;
+      }
+      if (!active.sampling) return;
+
+      const { canvasWidth, canvasHeight } = active;
+      const sides = pickOuterHands(hands, canvasWidth, isMirrored);
+      active.samples.push(
+        active.anchors.map((anchor) => {
+          const hand = anchor.hand === 'Left' ? sides.Left : sides.Right;
+          const tip = hand?.landmarks[FINGERTIP_LANDMARK[anchor.finger]];
+          return tip ? landmarkToScreen(tip, canvasWidth, canvasHeight, isMirrored) : null;
+        })
+      );
+      if (active.minElapsed) settleRef.current(active, SAMPLING_MS);
+    },
+    [canvasChanged, cancelCapture, isMirrored]
   );
 
   const handleCaptureHome = useCallback(() => {
-    const pts = captureAnchors(homeAnchors);
-    if (!pts) return;
-    setCaptured(pts);
-    setCornerStep(0);
-    setPhase('corners');
-  }, [captureAnchors, homeAnchors]);
+    startCapture(homeAnchors, true, 0);
+  }, [startCapture, homeAnchors]);
 
   const handleCaptureCorner = useCallback(() => {
     const anchor = cornerAnchors[cornerStep];
-    if (!anchor) return;
-    const pts = captureAnchors([anchor]);
-    if (!pts) return;
-    setCaptured((prev) => [...prev, ...pts]);
-    if (cornerStep + 1 >= cornerAnchors.length) {
-      setPhase('complete');
+    if (anchor) startCapture([anchor], false, cornerStep);
+  }, [startCapture, cornerStep, cornerAnchors]);
+
+  /** 残差が最大のキーを含むステップをやり直す (ホームのキーなら 8 指すべて)。 */
+  const handleRecapture = useCallback(() => {
+    if (!assessment) return;
+    const id = anchorId(assessment.worst.anchor);
+    const index = cornerAnchors.findIndex((a) => anchorId(a) === id);
+    setIsRecapture(true);
+    if (index >= 0) {
+      setCornerStep(index);
+      setPhase('corners');
     } else {
-      setCornerStep((prev) => prev + 1);
+      setPhase('home');
     }
-  }, [captureAnchors, cornerStep, cornerAnchors]);
+  }, [assessment, cornerAnchors]);
 
   const handleReset = useCallback(() => {
+    cancelCapture();
     setPhase('select');
     setCornerStep(0);
     setCaptured([]);
+    setIsRecapture(false);
     setDraggedPointIndex(null);
-  }, []);
+  }, [cancelCapture]);
 
   const beginCalibration = useCallback(() => {
+    cancelCapture();
     setCaptured([]);
     setCornerStep(0);
+    setIsRecapture(false);
     setPhase('home');
-  }, []);
+  }, [cancelCapture]);
 
   const handleCanvasMouseDown = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -195,7 +351,7 @@ export function useCalibrationCapture({
       setCaptured((prev) => {
         const updated = [...prev];
         if (updated[targetIdx]) {
-          updated[targetIdx] = { ...updated[targetIdx], camera: { x: mx, y: my } };
+          updated[targetIdx] = { ...updated[targetIdx], camera: { x: mx, y: my }, adjusted: true };
         }
         return updated;
       });
@@ -213,11 +369,10 @@ export function useCalibrationCapture({
             : []
           : [];
     const indices: number[] = [];
-    for (const anchor of anchors) {
-      const center = findKeyCenter(activeLayout, anchor.searchLabel);
-      if (!center) continue;
+    for (const { target } of anchors) {
+      if (!target) continue;
       const idx = activeLayout.keys.findIndex(
-        (k) => Math.abs(k.x + k.w / 2 - center.x) < 1e-6 && Math.abs(k.y + k.h / 2 - center.y) < 1e-6
+        (k) => Math.abs(k.x + k.w / 2 - target.x) < 1e-6 && Math.abs(k.y + k.h / 2 - target.y) < 1e-6
       );
       if (idx >= 0) indices.push(idx);
     }
@@ -241,6 +396,7 @@ export function useCalibrationCapture({
     ? t('calibration.cornerInstruction', {
         hand: currentCorner.hand === 'Left' ? t('calibration.handLeft') : t('calibration.handRight'),
         display: currentCorner.display,
+        finger: t(`calibration.finger.${currentCorner.finger}`),
       })
     : '';
 
@@ -251,6 +407,8 @@ export function useCalibrationCapture({
     captured,
     draggedPointIndex,
     computedHomography,
+    assessment,
+    captureStatus,
     highlightKeyIndices,
     homePointers,
     currentCorner,
@@ -258,6 +416,8 @@ export function useCalibrationCapture({
     beginCalibration,
     handleCaptureHome,
     handleCaptureCorner,
+    handleRecapture,
+    onHandsFrame,
     handleReset,
     handleCanvasMouseDown,
     handleCanvasMouseMove,

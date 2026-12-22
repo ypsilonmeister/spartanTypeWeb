@@ -24,7 +24,8 @@ interface UseCalibrationHandRendererOptions {
   computedHomography: CalibrationHomography | null;
   captured: CapturedPoint[];
   draggedPointIndex: number | null;
-  latestHandsRef: RefObject<CalibrationRawHand[]>;
+  /** 新しい映像フレームを検出するたびに 1 回呼ぶ (手が無ければ空配列)。 */
+  onHandsFrame: (hands: CalibrationRawHand[]) => void;
   setPreviewPointers: Dispatch<SetStateAction<Point[]>>;
   setIsReady: Dispatch<SetStateAction<boolean>>;
   setModelError: Dispatch<SetStateAction<string | null>>;
@@ -38,7 +39,7 @@ export function useCalibrationHandRenderer({
   computedHomography,
   captured,
   draggedPointIndex,
-  latestHandsRef,
+  onHandsFrame,
   setPreviewPointers,
   setIsReady,
   setModelError,
@@ -48,6 +49,11 @@ export function useCalibrationHandRenderer({
   const draggedPointIndexRef = useRef<number | null>(draggedPointIndex);
   const computedHomographyRef = useRef(computedHomography);
   const phaseRef = useRef(phase);
+  const onHandsFrameRef = useRef(onHandsFrame);
+
+  useEffect(() => {
+    onHandsFrameRef.current = onHandsFrame;
+  }, [onHandsFrame]);
 
   useEffect(() => {
     isMirroredRef.current = isMirrored;
@@ -171,7 +177,7 @@ export function useCalibrationHandRenderer({
               }
             }
 
-            latestHandsRef.current = hands;
+            onHandsFrameRef.current(hands);
             setPreviewPointers(mappedPointersList);
           }
           ctx.restore();
@@ -226,7 +232,7 @@ export function useCalibrationHandRenderer({
       isMounted = false;
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
     };
-  }, [canvasRef, latestHandsRef, setIsReady, setModelError, setPreviewPointers, videoRef]);
+  }, [canvasRef, setIsReady, setModelError, setPreviewPointers, videoRef]);
 
   return null;
 }
