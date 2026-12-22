@@ -4,7 +4,7 @@ import { createHandLandmarkerOptions, MEDIAPIPE_WASM_URL } from './handLandmarke
 export type HandLandmarkerDelegate = 'GPU' | 'CPU';
 
 /** MediaPipe can reject with a DOM Event (failed script load), which has no message. */
-function describeFailure(error: unknown): string {
+export function describeFailure(error: unknown): string {
   if (error instanceof Error && error.message.trim()) return error.message;
   const text = String(error);
   return text.startsWith('[object') || !text.trim() ? 'failed to load a required file' : text;

@@ -1,5 +1,5 @@
 import type { HandLandmarker } from '@mediapipe/tasks-vision';
-import { createHandLandmarkerWithFallback } from '../infra/createHandLandmarker';
+import { createHandLandmarkerWithFallback, describeFailure } from '../infra/createHandLandmarker';
 import type { HandLandmarkerDelegate } from '../infra/createHandLandmarker';
 import type { DetectProfile, WorkerRequest, WorkerResponse } from '../infra/workerProtocol';
 import { isAnalysisProfilingEnabled } from '../infra/analysisProfiler';
@@ -38,7 +38,7 @@ async function initLandmarker() {
   } catch (err) {
     self.postMessage({
       type: 'INIT_ERROR',
-      error: err instanceof Error ? err.message : String(err)
+      error: describeFailure(err)
     } satisfies WorkerResponse);
   } finally {
     isInitializing = false;

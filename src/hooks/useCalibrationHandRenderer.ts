@@ -136,7 +136,9 @@ export function useCalibrationHandRenderer({
               // Init can succeed where inference cannot (seen with the CPU delegate).
               // Stop the loop and say so, instead of leaving a silently frozen preview.
               console.error('Hand detection failed in Calibration', err);
-              setDetectError(err instanceof Error ? err.message : String(err));
+              // The panel hides an empty string, which would leave the freeze unexplained.
+              const reason = err instanceof Error ? err.message : String(err);
+              setDetectError(reason.trim() || 'Unknown detection error');
               ctx.restore();
               return;
             }

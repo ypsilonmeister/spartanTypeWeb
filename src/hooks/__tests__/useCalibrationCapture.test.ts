@@ -436,6 +436,18 @@ describe.each(['requestVideoFrameCallback', 'getVideoPlaybackQuality'] as const)
       expect(detectErrors[0]).toBe('Aborted()');
     });
 
+    it('never reports an empty detection error', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      detectErrors.length = 0;
+      detector.error = new Error('');
+      try {
+        await captureHomeAt(30);
+      } finally {
+        detector.error = null;
+      }
+      expect(detectErrors[0]).toBe('Unknown detection error');
+    });
+
     it('leaves the step pending when only 8 frames are presented in 2 s', async () => {
       const { api, showToast } = await captureHomeAt(4);
       expect(api.phase).toBe('home');

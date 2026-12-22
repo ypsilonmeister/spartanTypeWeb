@@ -10,7 +10,7 @@ vi.mock('@mediapipe/tasks-vision', () => ({
   HandLandmarker: { createFromOptions },
 }));
 
-import { createHandLandmarkerWithFallback } from '../createHandLandmarker';
+import { createHandLandmarkerWithFallback, describeFailure } from '../createHandLandmarker';
 
 const delegates = () =>
   createFromOptions.mock.calls.map(([, options]) => options.baseOptions.delegate);
@@ -44,6 +44,10 @@ describe('createHandLandmarkerWithFallback', () => {
     await expect(createHandLandmarkerWithFallback()).rejects.toThrow(
       'GPU: no gpu / CPU: no cpu'
     );
+  });
+
+  it('never describes a rejected DOM Event as [object Event]', () => {
+    expect(describeFailure(new Event('error'))).toBe('failed to load a required file');
   });
 
   it('does not try a delegate when the fileset fails', async () => {
