@@ -40,6 +40,7 @@ interface TrainerScreenProps {
   layout: KeyboardLayout;
   homography: CalibrationHomography | null;
   calibrationCameraSize?: CalibrationCameraSize;
+  calibrationCameraSource?: CameraSource;
   calibrationQuality?: CalibrationQuality;
   onSessionComplete?: (data: UnanalyzedSessionData | SessionData) => void;
 }

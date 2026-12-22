@@ -20,6 +20,9 @@ export function loadCalibration(): CalibrationConfig | null {
     if (raw) {
       const parsed = JSON.parse(raw) as CalibrationConfig;
       if (parsed && typeof parsed.layoutPresetId === 'string' && parsed.homography) {
+        if (parsed.cameraSource !== 'local' && parsed.cameraSource !== 'remote') {
+          delete parsed.cameraSource;
+        }
         return parsed;
       }
     }
