@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import type { KeyboardLayout } from '../../types/kle';
 import type { SessionData, UnanalyzedSessionData } from '../../types/session';
+import type { ReplayFixture } from '../../types/replay';
 import { buildKeystrokeTreeView } from '../../domain/keystrokeTree';
 import { summarizeKeystrokes } from '../../domain/keystrokeStats';
 import { useLanguage } from '../../hooks/useLanguage';
@@ -31,6 +32,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 }) => {
   const { t } = useLanguage();
   const [error, setError] = useState<string | null>(null);
+  // Developer-only capture for the replay harness (docs/replay-harness.md).
+  const [replayEnabled] = useState(
+    () => new URLSearchParams(window.location.search).get('replay') === '1'
+  );
+  const [replayCapture, setReplayCapture] = useState<ReplayFixture | null>(null);
   const sessionData = initialAnalyzedData || null;
   const unanalyzedData = initialUnanalyzedData || null;
   const recordingBlob = initialRecordingBlob || initialUnanalyzedData?.blob || null;
@@ -62,6 +68,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         }
         
         setError(null);
+        setReplayCapture(null);
         onSessionLoaded(data);
       } catch (err) {
         console.error('Failed to parse session data:', err);
@@ -82,6 +89,20 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
+  };
+
+  const handleExportReplay = () => {
+    if (!replayCapture) return;
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(replayCapture)], { type: 'application/json' })
+    );
+    const downloadAnchor = document.createElement('a');
+    downloadAnchor.setAttribute('href', url);
+    downloadAnchor.setAttribute('download', `spartan-replay-${Date.now()}.json`);
+    document.body.appendChild(downloadAnchor);
+    downloadAnchor.click();
+    downloadAnchor.remove();
+    URL.revokeObjectURL(url);
   };
 
   const handleExportRecording = () => {
@@ -108,6 +129,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               className="upload-btn upload-btn-export-json"
             >
               Export Session JSON
+            </button>
+          )}
+          {replayCapture && (
+            <button onClick={handleExportReplay} className="upload-btn upload-btn-export-json">
+              Export Replay Data
             </button>
           )}
           {recordingBlob && (
@@ -149,6 +175,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           unanalyzedData={unanalyzedData}
           layout={layout}
           onAnalysisComplete={onAnalysisComplete}
+          onReplayCapture={replayEnabled ? setReplayCapture : undefined}
         />
       )}
 
