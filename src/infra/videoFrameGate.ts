@@ -27,13 +27,15 @@ export function createVideoFrameGate(video: HTMLVideoElement): VideoFrameGate {
     };
   }
 
-  // 非対応ブラウザではフレーム数の増加を見る。
-  let lastCount = 0;
+  // 非対応ブラウザでは表示されたフレーム数の増加を見る。totalVideoFrames は破棄分も含むので引く。
+  let lastDisplayed = 0;
   return {
     takeNewFrame: () => {
-      const count = video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0;
-      const result = count > 0 && count !== lastCount;
-      lastCount = count;
+      const quality = video.getVideoPlaybackQuality?.();
+      const displayed = quality ? quality.totalVideoFrames - quality.droppedVideoFrames : 0;
+      // 減少はカウンタのリセットなので、数えずに基準だけ取り直す。
+      const result = displayed > lastDisplayed;
+      lastDisplayed = displayed;
       return result;
     },
     dispose: () => {},

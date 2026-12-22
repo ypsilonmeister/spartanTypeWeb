@@ -276,7 +276,8 @@ describe.each(['requestVideoFrameCallback', 'getVideoPlaybackQuality'] as const)
       vi.unstubAllGlobals();
     });
 
-    async function captureHomeAt(fps: number) {
+    /** dropTicks はフレームが表示されずに破棄されるアニメーションフレーム番号。 */
+    async function captureHomeAt(fps: number, dropTicks: number[] = []) {
       let animationFrame = () => {};
       vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
         animationFrame = cb;
@@ -287,6 +288,7 @@ describe.each(['requestVideoFrameCallback', 'getVideoPlaybackQuality'] as const)
       detector.landmarks = HOME().map((h) => h.landmarks);
 
       let presented = 0;
+      let dropped = 0;
       let frameCallback: (() => void) | null = null;
       const video = {
         readyState: 2,
@@ -303,7 +305,13 @@ describe.each(['requestVideoFrameCallback', 'getVideoPlaybackQuality'] as const)
               },
               cancelVideoFrameCallback: () => {},
             }
-          : { getVideoPlaybackQuality: () => ({ totalVideoFrames: presented }) }),
+          : {
+              // totalVideoFrames は破棄されたフレームも含む。
+              getVideoPlaybackQuality: () => ({
+                totalVideoFrames: presented + dropped,
+                droppedVideoFrames: dropped,
+              }),
+            }),
       };
       const context = new Proxy({}, { get: () => () => {}, set: () => true });
       const videoRef = { current: video as unknown as HTMLVideoElement };
@@ -342,6 +350,7 @@ describe.each(['requestVideoFrameCallback', 'getVideoPlaybackQuality'] as const)
       // サンプリングの 2 秒より少し長く回す。
       for (let i = 1; i <= RAF_PER_SECOND * 2.2; i++) {
         video.currentTime += 1 / RAF_PER_SECOND;
+        if (dropTicks.includes(i)) dropped++;
         if (i % (RAF_PER_SECOND / fps) === 0) {
           presented++;
           const cb = frameCallback as (() => void) | null;
@@ -356,6 +365,13 @@ describe.each(['requestVideoFrameCallback', 'getVideoPlaybackQuality'] as const)
 
     it('leaves the step pending when only 8 frames are presented in 2 s', async () => {
       const { api, showToast } = await captureHomeAt(4);
+      expect(api.phase).toBe('home');
+      expect(api.captured).toHaveLength(0);
+      expect(showToast).toHaveBeenCalledWith('calibration.tooFewFramesToast', 'warning');
+    });
+
+    it('does not count dropped frames toward the minimum', async () => {
+      const { api, showToast } = await captureHomeAt(4, [22, 52]);
       expect(api.phase).toBe('home');
       expect(api.captured).toHaveLength(0);
       expect(showToast).toHaveBeenCalledWith('calibration.tooFewFramesToast', 'warning');
