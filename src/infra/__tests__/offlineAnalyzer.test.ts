@@ -33,6 +33,7 @@ describe('runOfflineAnalysis', () => {
       canvas: {} as HTMLCanvasElement,
       onProgress,
       onComplete,
+      onError: vi.fn(),
     });
 
     expect(onComplete).toHaveBeenCalledTimes(1);

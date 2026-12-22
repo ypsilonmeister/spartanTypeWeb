@@ -25,6 +25,8 @@ function MainApp() {
     unanalyzedData,
     analyzedData,
     recordingBlob,
+    sessionLayout,
+    sessionId,
     customLayoutData,
     customLayoutIsSplit,
     actions,
@@ -95,12 +97,15 @@ function MainApp() {
 
         {mode === 'dashboard' && (
           <DashboardScreen
-            layout={layout}
+            layout={sessionLayout ?? layout}
+            sessionId={sessionId}
             initialUnanalyzedData={unanalyzedData}
             initialAnalyzedData={analyzedData}
             initialRecordingBlob={recordingBlob}
             onAnalysisComplete={actions.handleAnalysisComplete}
             onSessionLoaded={actions.handleSessionLoaded}
+            onPendingSessionLoaded={actions.handlePendingSessionLoaded}
+            onDiscardSession={actions.discardSession}
           />
         )}
       </div>

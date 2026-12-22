@@ -470,7 +470,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
           combo={combo}
           width={276}
           height={300}
-          caption="Live Typing Tree"
+          caption={t('trainer.treeCaption')}
         />
       </div>
       <ToastContainer toasts={toasts} />
