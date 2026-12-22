@@ -6,8 +6,9 @@ import {
   createHostOffer,
   acceptAnswer,
 } from '../utils/webrtcSignaling';
+import type { CameraSource } from '../types/calibration';
 
-export type CameraSource = 'local' | 'remote';
+export type { CameraSource };
 
 export type RemoteStatus =
   | 'idle'        // まだ開始していない

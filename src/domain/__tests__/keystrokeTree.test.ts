@@ -100,4 +100,24 @@ describe('buildKeystrokeTreeView', () => {
     expect(view.progress).toBeCloseTo(0.75);
     expect(view.damage).toBeCloseTo(0.25);
   });
+
+  it('translates node names without changing keys or typed key labels', () => {
+    const strokes = [
+      stroke('a', 'LeftPinky', true),
+      // A typed key that equals a token stays as typed.
+      stroke('Left', 'LeftPinky', true),
+      stroke('x', 'Unknown'),
+      stroke('y', 'RightPalm'),
+    ];
+    const plain = buildKeystrokeTreeView(strokes, 'Fingers')!;
+    const translated = buildKeystrokeTreeView(strokes, 'Fingers', (token) => `<${token}>`)!;
+    const nodes = (node: typeof plain): [string, string][] =>
+      [[node.key, node.label], ...node.children.flatMap(nodes)];
+
+    expect(nodes(translated).map(([key]) => key)).toEqual(nodes(plain).map(([key]) => key));
+    const labels = nodes(translated).map(([, label]) => label);
+    expect(labels).toEqual(expect.arrayContaining(
+      ['<Fingers>', '<Left>', '<Pinky>', '<Unknown>', '<Right>', '<Other>', 'a', 'Left', 'x', 'y']
+    ));
+  });
 });

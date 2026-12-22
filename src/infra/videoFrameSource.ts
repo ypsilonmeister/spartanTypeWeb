@@ -97,6 +97,12 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): VideoF
       : expectedDurationSeconds
   );
 
+  // A play() or bitmap promise can reject because cancel() cleared the video.
+  const reportRejection = (error: unknown) => {
+    if (cancelled || ended) return;
+    onError(error);
+  };
+
   const reportProgress = () => {
     onProgress(calculatePlaybackProgress(
       video.currentTime,
@@ -151,7 +157,7 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): VideoF
         })
         .catch((error) => {
           endBitmapSpan();
-          onError(error);
+          reportRejection(error);
         });
     }
   };
@@ -216,7 +222,7 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): VideoF
 
     video.play()
       .then(() => requestNextFrame(processVideoFrame))
-      .catch(onError);
+      .catch(reportRejection);
   };
 
   const handleLoadedData = () => {
@@ -230,7 +236,7 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): VideoF
     video.playbackRate = playbackRate;
     video.play()
       .then(() => requestNextFrame(processVideoFrame))
-      .catch(onError);
+      .catch(reportRejection);
   };
 
   const handleEnded = () => {
@@ -240,8 +246,11 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): VideoF
     onEnded();
   };
 
-  const handleError = (event: Event) => {
-    onError(event);
+  const handleError = () => {
+    const mediaError = video.error;
+    onError(new Error(mediaError
+      ? `Video error (code ${mediaError.code}): ${mediaError.message || 'no further detail'}`
+      : 'Video error: the recording could not be read.'));
   };
 
   return {

@@ -2,7 +2,6 @@ import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { VirtualKeyboard } from '../common/VirtualKeyboard';
 import type { KeyboardLayout } from '../../types/kle';
 import { useCameraSource } from '../../hooks/useCameraSource';
-import type { CameraSource } from '../../hooks/useCameraSource';
 import { TypingSession } from '../../domain/typingSession';
 import { subscribeKeyboardCapture } from '../../infra/keyboardCapture';
 import type { UnanalyzedSessionData, SessionData } from '../../types/session';
@@ -10,6 +9,10 @@ import { useWorker } from '../../hooks/useWorker';
 import { usePracticeDrill } from '../../hooks/usePracticeDrill';
 import { useSessionRecorder } from '../../hooks/useSessionRecorder';
 import { useRealtimeFeedback } from '../../hooks/useRealtimeFeedback';
+import { useHomePositionCheck } from '../../hooks/useHomePositionCheck';
+import { useVideoSize } from '../../hooks/useVideoSize';
+import { findCameraMismatch, findStartBlock } from '../../domain/cameraCompatibility';
+import { formatCameraMismatch } from '../../utils/cameraMismatchMessage';
 import { useLanguage } from '../../hooks/useLanguage';
 import { useToast } from '../../hooks/useToast';
 import {
@@ -27,6 +30,7 @@ import type {
   CalibrationCameraSize,
   CalibrationHomography,
   CalibrationQuality,
+  CameraSource,
 } from '../../types/calibration';
 
 /**
@@ -40,16 +44,20 @@ interface TrainerScreenProps {
   layout: KeyboardLayout;
   homography: CalibrationHomography | null;
   calibrationCameraSize?: CalibrationCameraSize;
+  calibrationCameraSource?: CameraSource;
   calibrationQuality?: CalibrationQuality;
   onSessionComplete?: (data: UnanalyzedSessionData | SessionData) => void;
+  onRecalibrate?: () => void;
 }
 
 export const TrainerScreen: React.FC<TrainerScreenProps> = ({
   layout,
   homography,
   calibrationCameraSize,
+  calibrationCameraSource,
   calibrationQuality,
-  onSessionComplete
+  onSessionComplete,
+  onRecalibrate
 }) => {
   const engineRef = useRef<TypingSession | null>(null);
   const handleKeyPressRef = useRef<(code: string, keystrokeIndex: number) => void>(() => {});
@@ -65,6 +73,19 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
     submitAnswer,
     restartRemote,
   } = useCameraSource(videoRef, cameraSource);
+
+  const videoSize = useVideoSize(videoRef, stream);
+  const calibratedCamera = { size: calibrationCameraSize, source: calibrationCameraSource };
+  const mismatchReason = findCameraMismatch(calibratedCamera, {
+    size: videoSize,
+    source: cameraSource,
+  });
+  const cameraMismatch = mismatchReason && {
+    reason: mismatchReason,
+    calibratedSize: calibrationCameraSize,
+    currentSize: videoSize,
+    calibratedSource: calibrationCameraSource,
+  };
 
   const [pressedKeyCode, setPressedKeyCode] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
@@ -93,6 +114,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
   const {
     recordingCanvasRef,
     recordingCameraSizeRef,
+    videoOriginRef,
     startOfflineRecording,
     stopOfflineRecording,
     stopRecordingCapture,
@@ -119,7 +141,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
     isWorkerReady,
     workerError,
     delegate,
-    retry: retryWorker,
+    restartWorker,
   } = useWorker();
   const {
     realtimeFeedback,
@@ -134,6 +156,27 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
     engineRef,
     isMirrored,
   });
+
+  const {
+    homeCheck,
+    startHomeCheck,
+    finishHomeCheck,
+    abortHomeCheck,
+    cancelHomeCheck,
+  } = useHomePositionCheck({
+    layout,
+    worker,
+    isWorkerReady,
+    videoRef,
+    engineRef,
+    isMirrored,
+    onShifted: (offsetU) =>
+      showToast(t('trainer.homeCheck.shifted', { offset: offsetU.toFixed(1) }), 'warning', 6000),
+  });
+
+  useEffect(() => {
+    if (mismatchReason) abortHomeCheck();
+  }, [mismatchReason, abortHomeCheck]);
 
   const {
     practiceCategory,
@@ -188,10 +231,11 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
     }, 150);
 
     if (engineRef.current && engineRef.current.isSessionActive) {
+      finishHomeCheck();
       handleKeyCode(code);
       captureRealtimeFrame(keystrokeIndex);
     }
-  }, [captureRealtimeFrame, handleKeyCode]);
+  }, [captureRealtimeFrame, finishHomeCheck, handleKeyCode]);
 
   useEffect(() => {
     handleKeyPressRef.current = handleKeyPress;
@@ -243,8 +287,13 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
     
     if (isRecording) {
       const recordingDurationMs = performance.now() - sessionStartRef.current;
+      // V − S (通常は負)。停止を待つ前に読んでおく。
+      const videoOriginOffsetMs = videoOriginRef.current === null
+        ? undefined
+        : videoOriginRef.current - sessionStartRef.current;
       const activeMode = activeRecordingModeRef.current ?? analysisMode;
       activeRecordingModeRef.current = null;
+      cancelHomeCheck();
       engineRef.current.stopSession();
       setIsRecording(false);
       
@@ -261,6 +310,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
           onSessionComplete({
             blob,
             recordingDurationMs,
+            videoOriginOffsetMs,
             keystrokes: engineRef.current!.getRawKeystrokes(),
             homography: homography!,
             calibrationCameraSize: recordingCameraSizeRef.current ?? calibrationCameraSize,
@@ -274,6 +324,31 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
       finalizeSession(blob);
       
     } else {
+      // state が古い可能性があるので、開始直前の video を読み直す。
+      const video = videoRef.current;
+      const currentSize = video ? { width: video.videoWidth, height: video.videoHeight } : null;
+      const block = findStartBlock(
+        calibratedCamera,
+        { size: currentSize, source: cameraSource },
+        analysisMode
+      );
+      if (block) {
+        const message =
+          block === 'no-frame'
+            ? t('trainer.recordingUnavailable.noStream')
+            : formatCameraMismatch(
+                {
+                  reason: block,
+                  calibratedSize: calibrationCameraSize,
+                  currentSize,
+                  calibratedSource: calibrationCameraSource,
+                },
+                t
+              );
+        showToast(message, 'error', 5000);
+        return;
+      }
+
       setRealtimeFeedback(null);
 
       if (analysisMode === 'offline') {
@@ -287,6 +362,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
               startOfflineRecording((err) => {
                 if (!isMountedRef.current) return;
                 activeRecordingModeRef.current = null;
+                cancelHomeCheck();
                 engineRef.current?.stopSession();
                 setIsRecording(false);
                 showToast(
@@ -303,6 +379,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
               engineRef.current!.startSession();
               setIsRecording(true);
               resetProgress();
+              startHomeCheck();
             },
             formatUnavailableReason: (reason) => t(getRecordingUnavailableTranslationKey(reason)),
             formatStartError: (rawReason) => t('trainer.recordingStartFailed', { reason: rawReason }),
@@ -326,6 +403,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
       engineRef.current.startSession();
       setIsRecording(true);
       resetProgress();
+      startHomeCheck();
     }
   };
 
@@ -388,9 +466,12 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
           isWorkerReady={isWorkerReady}
           workerError={workerError}
           delegate={delegate}
-          onRetryWorker={retryWorker}
+          onRetryWorker={restartWorker}
           recordingCapability={recordingCapability}
           onToggleRecording={toggleRecording}
+          cameraMismatch={cameraMismatch}
+          homeCheck={homeCheck}
+          onRecalibrate={onRecalibrate}
         />
 
         <GrowthTreeCanvas
@@ -398,7 +479,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
           combo={combo}
           width={276}
           height={300}
-          caption="Live Typing Tree"
+          caption={t('trainer.treeCaption')}
         />
       </div>
       <ToastContainer toasts={toasts} />

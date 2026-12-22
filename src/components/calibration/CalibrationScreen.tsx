@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useCameraSource } from '../../hooks/useCameraSource';
-import type { CameraSource } from '../../hooks/useCameraSource';
 import { parseKLE, parseLayoutJSON } from '../../utils/kleParser';
 import { ToastContainer } from '../common/ToastContainer';
 import type { Point } from '../../types/geometry';
@@ -9,6 +8,7 @@ import type {
   CalibrationCameraSize,
   CalibrationHomography,
   CalibrationQuality,
+  CameraSource,
 } from '../../types/calibration';
 import { useCalibrationCapture } from '../../hooks/useCalibrationCapture';
 import { useToast } from '../../hooks/useToast';
@@ -31,7 +31,8 @@ interface CalibrationScreenProps {
     cameraSize?: CalibrationCameraSize,
     customLayoutData?: unknown,
     customLayoutIsSplit?: boolean,
-    calibrationQuality?: CalibrationQuality
+    calibrationQuality?: CalibrationQuality,
+    cameraSource?: CameraSource
   ) => void;
   initialCustomLayoutData?: unknown | null;
   initialCustomLayoutIsSplit?: boolean;
@@ -66,6 +67,7 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
     cornerStep,
     cornerAnchors,
     captured,
+    captureSize,
     draggedPointIndex,
     computedHomography,
     assessment,
@@ -175,16 +177,25 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
 
   const handleComplete = useCallback(() => {
     if (!computedHomography) return;
-    const canvas = canvasRef.current;
     onComplete(
       presetId,
       computedHomography,
-      canvas ? { width: canvas.width, height: canvas.height } : undefined,
+      captureSize ?? undefined,
       presetId === 'custom' && uploadedData ? uploadedData : undefined,
       presetId === 'custom' ? uploadedIsSplit : undefined,
-      assessment?.quality
+      assessment?.quality,
+      cameraSource
     );
-  }, [computedHomography, assessment, onComplete, presetId, uploadedData, uploadedIsSplit]);
+  }, [
+    computedHomography,
+    assessment,
+    onComplete,
+    presetId,
+    uploadedData,
+    uploadedIsSplit,
+    captureSize,
+    cameraSource,
+  ]);
 
   return (
     <div className="calibration-screen">

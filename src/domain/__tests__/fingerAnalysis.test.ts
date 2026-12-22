@@ -5,7 +5,7 @@ import {
   analyzeKeystrokeAgainstTips,
 } from '../fingerAnalysis';
 import { parseKLE } from '../../utils/kleParser';
-import { US_60_STANDARD_DATA, SPLIT_36_DATA } from '../../assets/layoutTemplates';
+import { US_60_STANDARD_DATA, SPLIT_36_DATA, LAYOUT_PRESETS } from '../../assets/layoutTemplates';
 import type { Point } from '../../types/geometry';
 
 const standard = parseKLE(US_60_STANDARD_DATA, false);
@@ -108,5 +108,35 @@ describe('analyzeKeystrokeAgainstTips', () => {
     expect(result?.expectedFinger).toEqual(['LeftThumb', 'RightThumb']);
     expect(result?.predictedFinger).toBe('RightThumb');
     expect(result?.isCorrectFinger).toBe(true);
+  });
+});
+
+describe.each(['jis-standard', 'jis-split'] as const)('%s symbol and mode keys', (id) => {
+  const { data, codes, isSplit } = LAYOUT_PRESETS[id];
+  const jis = parseKLE(data, isSplit, codes);
+
+  it.each([
+    ['BracketLeft', '@', 'RightPinky'],
+    ['BracketRight', '[', 'RightPinky'],
+    ['Backslash', ']', 'RightPinky'],
+    ['Quote', ':', 'RightPinky'],
+    ['Equal', '^', 'RightPinky'],
+    ['IntlYen', '¥', 'RightPinky'],
+    ['IntlRo', '_', 'RightPinky'],
+    ['Backquote', '半角', 'LeftPinky'],
+    ['NonConvert', '無変換', 'LeftThumb'],
+    ['Convert', '変換', 'RightThumb'],
+    ['KanaMode', 'かな', 'RightThumb'],
+  ])('judges %s on the %s key', (code, label, finger) => {
+    const key = jis.keys.find((k) => k.label === label)!;
+    const tips = { [finger]: { x: key.x + key.w / 2, y: key.y + key.h / 2 } };
+    expect(analyzeKeystrokeAgainstTips(jis, code, tips)).toMatchObject({
+      isCorrectFinger: true,
+      distanceU: 0,
+    });
+  });
+
+  it('leaves MetaRight undetermined instead of using the left Win key', () => {
+    expect(analyzeKeystrokeAgainstTips(jis, 'MetaRight', {})).toBeNull();
   });
 });

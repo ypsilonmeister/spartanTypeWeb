@@ -4,9 +4,14 @@ import {
   getRecordingUnavailableTranslationKey,
   type RecordingCapability,
 } from '../../utils/mediaRecording';
+import type { HomeCheckState } from '../../hooks/useHomePositionCheck';
 import type { CameraSource, RemoteStatus } from '../../hooks/useCameraSource';
 import type { PracticeCategory } from '../../types/practice';
 import type { HandLandmarkerDelegate } from '../../infra/createHandLandmarker';
+import {
+  formatCameraMismatch,
+  type CameraMismatchDetail,
+} from '../../utils/cameraMismatchMessage';
 
 interface TrainerControlsProps {
   hasCalibration: boolean;
@@ -29,6 +34,9 @@ interface TrainerControlsProps {
   onRetryWorker: () => void;
   recordingCapability: RecordingCapability;
   onToggleRecording: () => void;
+  cameraMismatch?: CameraMismatchDetail | null;
+  onRecalibrate?: () => void;
+  homeCheck?: HomeCheckState | null;
 }
 
 export const TrainerControls = ({
@@ -52,6 +60,9 @@ export const TrainerControls = ({
   onRetryWorker,
   recordingCapability,
   onToggleRecording,
+  cameraMismatch = null,
+  onRecalibrate,
+  homeCheck = null,
 }: TrainerControlsProps) => {
   const { t } = useLanguage();
   const isControlLocked = isRecording || isStartingRecording;
@@ -60,9 +71,29 @@ export const TrainerControls = ({
 
   return (
   <div className="trainer-control-panel">
-    {hasCalibration && (
-      <div className="trainer-calibration-status">
-        {t('trainer.calibrationActive')}
+    {cameraMismatch ? (
+      <div className="trainer-camera-mismatch" role="alert">
+        <span>{formatCameraMismatch(cameraMismatch, t)}</span>
+        {!isControlLocked && (
+          <button type="button" className="trainer-recalibrate-btn" onClick={onRecalibrate}>
+            {t('trainer.recalibrate')}
+          </button>
+        )}
+      </div>
+    ) : (
+      hasCalibration && (
+        <div className="trainer-calibration-status">
+          {t('trainer.calibrationActive')}
+        </div>
+      )
+    )}
+
+    {isRecording && homeCheck && !cameraMismatch && (
+      <div className={`trainer-home-check is-${homeCheck.status}`} role="status">
+        {t(
+          `trainer.homeCheck.${homeCheck.status}`,
+          homeCheck.status === 'shifted' ? { offset: homeCheck.offsetU.toFixed(1) } : undefined
+        )}
       </div>
     )}
 
@@ -142,7 +173,14 @@ export const TrainerControls = ({
 
     <button
       onClick={onToggleRecording}
-      disabled={(analysisMode === 'realtime' && !isWorkerReady) || isOfflineUnavailable || isStartingRecording}
+      // 録画中は停止ボタンなので、何があっても無効にしない。
+      disabled={
+        !isRecording &&
+        (!!cameraMismatch ||
+          (analysisMode === 'realtime' && !isWorkerReady) ||
+          isOfflineUnavailable ||
+          isStartingRecording)
+      }
       className={`trainer-record-btn${isRecording ? ' is-recording' : ''}`}
     >
       {isRecording ? t('trainer.stopBtn') : t('trainer.startBtn')}

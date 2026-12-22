@@ -35,6 +35,18 @@ describe('calibration quality persistence', () => {
     expect(loadCalibration()?.calibrationQuality).toBeUndefined();
   });
 
+  it('round-trips the camera source, loads old configs and drops invalid values', () => {
+    const base = { layoutPresetId: 'us-split', homography };
+    for (const cameraSource of ['local', 'remote'] as const) {
+      saveCalibration({ ...base, cameraSource });
+      expect(loadCalibration()?.cameraSource).toBe(cameraSource);
+    }
+    saveCalibration(base);
+    expect(loadCalibration()).toEqual(base);
+    saveCalibration({ ...base, cameraSource: 'usb' as never });
+    expect(loadCalibration()).toEqual(base);
+  });
+
   it('is exported by the realtime route and omitted when absent', () => {
     const exported = (q?: CalibrationQuality) =>
       JSON.parse(new TypingSession(layout, homography, undefined, q).exportSession()) as SessionData;
@@ -52,6 +64,7 @@ describe('calibration quality persistence', () => {
       canvas: {} as HTMLCanvasElement,
       onProgress: vi.fn(),
       onComplete,
+      onError: vi.fn(),
     });
     expect(onComplete.mock.calls[0][0].calibrationQuality).toEqual(quality);
   });

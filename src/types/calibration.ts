@@ -5,6 +5,9 @@ export type CalibrationHomography =
   | HomographyMatrix
   | { left: HomographyMatrix; right: HomographyMatrix; isSplit: true };
 
+/** 'local' = 内蔵/USB カメラ、'remote' = スマホ (WebRTC)。 */
+export type CameraSource = 'local' | 'remote';
+
 export interface CalibrationCameraSize {
   width: number;
   height: number;
@@ -32,6 +35,8 @@ export interface CalibrationConfig {
   layoutPresetId: string;
   homography: CalibrationHomography;
   cameraSize?: CalibrationCameraSize;
+  /** 無い場合は「不明」。比較を省くだけで、一致という意味ではない。 */
+  cameraSource?: CameraSource;
   customLayoutData?: unknown;
   customLayoutIsSplit?: boolean;
   /** 無い場合は「未計測」であり、良好という意味ではない。 */

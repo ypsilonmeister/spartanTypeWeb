@@ -135,6 +135,7 @@ describe('useCalibrationCapture', () => {
     showToast.mockReset();
     mirrored = false;
     canvas.width = WIDTH;
+    canvas.height = HEIGHT;
   });
   afterEach(() => vi.useRealTimers());
 
@@ -259,6 +260,60 @@ describe('useCalibrationCapture', () => {
     expect(api.captured).toHaveLength(12);
     expect(api.captured.some((c) => c.adjusted)).toBe(false);
     expect(api.assessment!.quality.passed).toBe(true);
+  });
+
+  const resize = () => {
+    canvas.width = 640;
+    canvas.height = 480;
+  };
+
+  it('returns to the home step when the size changes between steps', () => {
+    render().beginCalibration();
+    render().handleCaptureHome();
+    let api = run(HOME);
+    expect(api.captureSize).toEqual({ width: WIDTH, height: HEIGHT });
+    resize();
+    api.handleCaptureCorner();
+    api = render();
+    expect(api.phase).toBe('home');
+    expect(api.captured).toHaveLength(0);
+    expect(api.captureSize).toBeNull();
+    expect(api.captureStatus.stage).toBe('idle');
+    expect(showToast).toHaveBeenCalledWith('calibration.sizeChangedToast', 'warning');
+  });
+
+  it('keeps the capture size and ignores drags after a resize on completion', () => {
+    calibrate();
+    resize();
+    const before = render().captured;
+    const api = drag(render(), 0, 30);
+    expect(api.captured).toEqual(before);
+    expect(api.captureSize).toEqual({ width: WIDTH, height: HEIGHT });
+  });
+
+  it('runs the whole home and corner flow again when recapturing after a resize', () => {
+    let api = drag(calibrate(), 8, 60);
+    resize();
+    api.handleRecapture();
+    api = render();
+    expect(api.phase).toBe('corners');
+    api.handleCaptureCorner();
+    api = render();
+    expect(api.phase).toBe('home');
+    expect(api.captured).toHaveLength(0);
+
+    canvas.width = WIDTH;
+    canvas.height = HEIGHT;
+    api.handleCaptureHome();
+    api = run(HOME);
+    expect(api.phase).toBe('corners');
+    expect(api.captured).toHaveLength(8);
+  });
+
+  it.each(['beginCalibration', 'handleReset'] as const)('%s clears the old capture size', (action) => {
+    calibrate();
+    render()[action]();
+    expect(render().captureSize).toBeNull();
   });
 });
 

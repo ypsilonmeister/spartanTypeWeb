@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import type { TreeNodeView } from '../../domain/practiceTree';
+import { useLanguage } from '../../hooks/useLanguage';
+import type { LanguageContextValue } from '../../i18n/languageContext';
 
 interface GrowthTreeCanvasProps {
   /** The classification being grown. Null renders an empty plot. */
@@ -8,7 +10,7 @@ interface GrowthTreeCanvasProps {
   combo?: number;
   width?: number;
   height?: number;
-  caption?: string;
+  caption: string;
 }
 
 interface Point {
@@ -45,8 +47,9 @@ export const GrowthTreeCanvas: React.FC<GrowthTreeCanvasProps> = ({
   combo = 0,
   width = 320,
   height = 360,
-  caption = 'Growth Tree'
+  caption
 }) => {
+  const { t } = useLanguage();
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   // The layout only depends on the tree's shape, but rebuilding it per
@@ -60,11 +63,13 @@ export const GrowthTreeCanvas: React.FC<GrowthTreeCanvasProps> = ({
   // per-frame redraw.
   const layoutRef = useRef<TreeLayout | null>(layout);
   const comboRef = useRef(combo);
+  const translateRef = useRef(t);
 
   useEffect(() => {
     layoutRef.current = layout;
     comboRef.current = combo;
-  }, [layout, combo]);
+    translateRef.current = t;
+  }, [layout, combo, t]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -84,7 +89,7 @@ export const GrowthTreeCanvas: React.FC<GrowthTreeCanvasProps> = ({
 
       const current = layoutRef.current;
       if (current) {
-        drawTree(ctx, current, time, comboRef.current, canvas.width, canvas.height);
+        drawTree(ctx, current, time, comboRef.current, canvas.width, canvas.height, translateRef.current);
       }
 
       animationFrameId = requestAnimationFrame(render);
@@ -237,7 +242,8 @@ function drawTree(
   time: number,
   combo: number,
   width: number,
-  height: number
+  height: number,
+  t: LanguageContextValue['t']
 ): void {
   const { root, maxDepth, labelDepth } = layout;
   const sizeScale = Math.min(width, height) / 320;
@@ -309,7 +315,7 @@ function drawTree(
   drawBranch(root, 0);
   drawLeaves(ctx, leaves, time, combo, sizeScale);
   drawLabels(ctx, labels, sizeScale);
-  drawHud(ctx, root.view, combo);
+  drawHud(ctx, root.view, combo, t);
 }
 
 function shouldLabel(view: TreeNodeView, labelDepth: number): boolean {
@@ -381,7 +387,12 @@ function drawLabels(
   });
 }
 
-function drawHud(ctx: CanvasRenderingContext2D, root: TreeNodeView, combo: number): void {
+function drawHud(
+  ctx: CanvasRenderingContext2D,
+  root: TreeNodeView,
+  combo: number,
+  t: LanguageContextValue['t']
+): void {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
 
@@ -389,12 +400,12 @@ function drawHud(ctx: CanvasRenderingContext2D, root: TreeNodeView, combo: numbe
   // the overlay stays short enough not to run off a narrow canvas.
   ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
   ctx.font = '10px sans-serif';
-  ctx.fillText(`Growth: ${Math.round(root.progress * 100)}%`, 15, 25);
+  ctx.fillText(t('tree.growth', { percent: Math.round(root.progress * 100) }), 15, 25);
 
   if (combo > 0) {
     ctx.fillStyle = `rgba(0, 255, 204, ${Math.min(1, combo / 10)})`;
     ctx.font = 'bold 11px sans-serif';
-    ctx.fillText(`Combo x${combo}`, 15, 42);
+    ctx.fillText(t('tree.combo', { count: combo }), 15, 42);
   }
 }
 

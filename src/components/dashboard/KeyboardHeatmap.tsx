@@ -2,7 +2,7 @@ import React from 'react';
 import type { KeyboardLayout } from '../../types/kle';
 import type { KeystrokeStats } from '../../domain/keystrokeStats';
 import { useLanguage } from '../../hooks/useLanguage';
-import { matchKLEKey } from '../../utils/keyMap';
+import { matchesCode } from '../../utils/keyMap';
 import '../../styles/keyboard.css';
 
 interface KeyboardHeatmapProps {
@@ -49,7 +49,7 @@ export const KeyboardHeatmap: React.FC<KeyboardHeatmapProps> = ({
         let unknown = 0;
 
         for (const [code, counts] of byCode) {
-          if (matchKLEKey(key.label, code)) {
+          if (matchesCode(key, code)) {
             judged += counts.correct + counts.wrong;
             errors += counts.wrong;
             unknown += counts.unknown;

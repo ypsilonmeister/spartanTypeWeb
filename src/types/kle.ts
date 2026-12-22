@@ -9,6 +9,8 @@ export interface Key {
   h: number;
   /** Label/Legend of the key */
   label: string;
+  /** KeyboardEvent.code of the physical key. Absent on custom layouts, which match by legend. */
+  code?: string;
   /** Background color (optional, for aesthetics) */
   c?: string;
   /** Text color (optional) */

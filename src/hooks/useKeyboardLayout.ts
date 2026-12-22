@@ -28,6 +28,6 @@ export function useKeyboardLayout(
     const preset =
       LAYOUT_PRESETS[presetId as keyof typeof LAYOUT_PRESETS] ??
       LAYOUT_PRESETS['us-standard'];
-    return parseKLE(preset.data, preset.isSplit);
+    return parseKLE(preset.data, preset.isSplit, preset.codes);
   }, [presetId, customData, customIsSplit]);
 }

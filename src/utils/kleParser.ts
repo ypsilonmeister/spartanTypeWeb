@@ -5,11 +5,14 @@ import type { Key, KeyboardLayout } from '../types/kle';
  * Handles x, y offsets, widths (w), and heights (h).
  *
  * @param jsonData Parsed JSON array of arrays from KLE
+ * @param codes KeyboardEvent.code per key, in the same row and key order as
+ *   jsonData. Throws if the counts differ.
  * @returns KeyboardLayout object containing keys and total dimensions
  */
-export function parseKLE(jsonData: unknown[], isSplit?: boolean): KeyboardLayout {
+export function parseKLE(jsonData: unknown[], isSplit?: boolean, codes?: string[][]): KeyboardLayout {
   const keys: Key[] = [];
   let currentY = 0;
+  let rowIndex = 0;
 
   for (const row of jsonData) {
     // Top-level object in KLE specifies keyboard metadata (not a row of keys).
@@ -17,6 +20,8 @@ export function parseKLE(jsonData: unknown[], isSplit?: boolean): KeyboardLayout
       continue;
     }
 
+    const rowCodes = codes?.[rowIndex];
+    let keyInRow = 0;
     let currentX = 0;
     let nextW = 1;
     let nextH = 1;
@@ -34,7 +39,9 @@ export function parseKLE(jsonData: unknown[], isSplit?: boolean): KeyboardLayout
           label: item,
           c: nextColor,
           t: nextTextColor,
+          ...(rowCodes && { code: rowCodes[keyInRow] }),
         });
+        keyInRow += 1;
 
         // Advance cursor
         currentX += nextW;
@@ -53,8 +60,17 @@ export function parseKLE(jsonData: unknown[], isSplit?: boolean): KeyboardLayout
         if (typeof mod.t === 'string') nextTextColor = mod.t; // Text color
       }
     }
+    // A silent shift in the code table would assign keys to their neighbours.
+    if (codes && rowCodes?.length !== keyInRow) {
+      throw new Error(`KLE row ${rowIndex} has ${keyInRow} keys, but the code table has ${rowCodes?.length ?? 0}.`);
+    }
+    rowIndex += 1;
     // Next row
     currentY += 1;
+  }
+
+  if (codes && codes.length !== rowIndex) {
+    throw new Error(`KLE data has ${rowIndex} rows, but the code table has ${codes.length}.`);
   }
 
   // Calculate overall bounding box

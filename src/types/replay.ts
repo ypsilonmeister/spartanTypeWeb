@@ -27,6 +27,8 @@ export interface ReplayFixture {
   calibrationCameraSize?: CalibrationCameraSize;
   frameSize: { width: number; height: number };
   isMirrored: boolean;
+  /** 記録時に測った原点差 (ms)。frames には加算済みなので、リプレイでは適用しない。 */
+  videoOriginOffsetMs?: number;
   frames: ReplayFrame[];
   keystrokes: ReplayKeystroke[];
   /** Finger actually used, one per keystroke; null = unlabelled. */

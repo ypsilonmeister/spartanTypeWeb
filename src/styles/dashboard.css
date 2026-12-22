@@ -314,8 +314,9 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 400px;
+  min-height: 400px;
   width: 100%;
+  text-align: center;
 }
 
 .analysis-title {
@@ -323,15 +324,47 @@
 }
 
 .analysis-error {
-  max-width: 600px;
-  color: var(--color-error);
-  text-align: center;
+  color: #ff4444;
 }
 
-.analysis-error-reason {
-  color: var(--color-text-muted);
+.analysis-error-detail {
   font-size: 0.85rem;
+  color: #aaa;
   overflow-wrap: anywhere;
+}
+
+.analysis-meta {
+  color: #888;
+  max-width: 600px;
+}
+
+.analysis-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.analysis-btn {
+  background: rgba(255, 255, 255, 0.05);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  padding: 0.6rem 1.2rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.analysis-btn.is-primary {
+  background: #00adb5;
+  border-color: #00adb5;
+  font-weight: bold;
+}
+
+.analysis-btn.is-danger {
+  color: #ff4444;
+  border-color: #ff4444;
 }
 
 .analysis-status {
