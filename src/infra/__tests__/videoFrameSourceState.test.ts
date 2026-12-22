@@ -14,6 +14,7 @@ class FakeVideo {
   paused = true;
   ended = false;
   src = '';
+  error: { code: number; message: string } | null = null;
   frameCallbacks: (() => void)[] = [];
   private listeners = new Map<string, (event?: unknown) => void>();
   addEventListener(type: string, listener: () => void) {
@@ -139,5 +140,27 @@ describe('createVideoFrameSource', () => {
     callbacks.shift()?.();
     await flush();
     expect(handlers.onFrame).toHaveBeenCalledExactlyOnceWith(bitmap, 2000, 'full');
+  });
+
+  it.each(['cancel', 'ended'])('ignores rejections after %s', async (how) => {
+    let reject: (error: Error) => void = () => {};
+    vi.stubGlobal('createImageBitmap', vi.fn(() => new Promise((_, r) => { reject = r; })));
+    const { source, handlers, video } = await setup(() => capture);
+    video.present(1);
+    if (how === 'cancel') source.cancel();
+    else video.emit('ended');
+    reject(new Error('video cleared'));
+    await flush();
+    expect(handlers.onError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ code: 4, message: '' }, 'Video error (code 4): no further detail'],
+    [null, 'Video error: the recording could not be read.'],
+  ])('turns a video error event into a readable Error', async (mediaError, message) => {
+    const { handlers, video } = await setup(() => 'skip');
+    video.error = mediaError;
+    video.emit('error');
+    expect(handlers.onError).toHaveBeenCalledExactlyOnceWith(new Error(message));
   });
 });

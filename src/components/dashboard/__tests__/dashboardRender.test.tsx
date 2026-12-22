@@ -51,10 +51,10 @@ describe('ScoreSummary and KeyboardHeatmap', () => {
 
 describe('HabitAnalyzer thresholds', () => {
   it.each([
-    ['Left Pinky Avoidance', 'LeftPinky', 'LeftRing', 3],
-    ['Right Pinky Avoidance', 'RightPinky', 'RightRing', 3],
-    ['Index Overreach', 'LeftMiddle', 'LeftIndex', 5],
-    ['Thumb Misuse', 'LeftThumb', 'LeftMiddle', 2],
+    ['dashboard.habit.leftPinky.name', 'LeftPinky', 'LeftRing', 3],
+    ['dashboard.habit.rightPinky.name', 'RightPinky', 'RightRing', 3],
+    ['dashboard.habit.indexOverreach.name', 'LeftMiddle', 'LeftIndex', 5],
+    ['dashboard.habit.thumbMisuse.name', 'LeftThumb', 'LeftMiddle', 2],
   ])('labels %s only above its threshold', (label, expectedFinger, predictedFinger, threshold) => {
     const habits = (count: number) =>
       renderToStaticMarkup(

@@ -8,10 +8,12 @@ import type {
   CalibrationQuality,
 } from '../types/calibration';
 import type { SessionData, UnanalyzedSessionData } from '../types/session';
+import type { KeyboardLayout } from '../types/kle';
+import type { PendingSession } from '../utils/pendingSession';
 
 export type AppMode = 'calibration' | 'trainer' | 'dashboard';
 
-interface AppSessionState {
+export interface AppSessionState {
   layoutPresetId: LayoutPresetId | 'custom';
   homography: CalibrationHomography | null;
   calibrationCameraSize?: CalibrationCameraSize;
@@ -20,6 +22,10 @@ interface AppSessionState {
   unanalyzedData: UnanalyzedSessionData | null;
   analyzedData: SessionData | null;
   recordingBlob: Blob | null;
+  /** Layout saved with a loaded pending session; overrides the current one on the dashboard. */
+  sessionLayout?: KeyboardLayout;
+  /** Changes with every session that needs analysis, to reset the analysis screen. */
+  sessionId: number;
   customLayoutData: unknown | null;
   customLayoutIsSplit: boolean;
 }
@@ -40,7 +46,9 @@ type AppSessionAction =
   | { type: 'calibrationComplete'; payload: CalibrationCompletePayload }
   | { type: 'sessionComplete'; payload: UnanalyzedSessionData | SessionData }
   | { type: 'analysisComplete'; payload: SessionData }
-  | { type: 'sessionLoaded'; payload: SessionData };
+  | { type: 'sessionLoaded'; payload: SessionData }
+  | { type: 'pendingSessionLoaded'; payload: PendingSession }
+  | { type: 'discardSession' };
 
 function createInitialState(): AppSessionState {
   const savedConfig = loadCalibration();
@@ -54,12 +62,13 @@ function createInitialState(): AppSessionState {
     unanalyzedData: null,
     analyzedData: null,
     recordingBlob: null,
+    sessionId: 0,
     customLayoutData: savedConfig?.customLayoutData || null,
     customLayoutIsSplit: savedConfig?.customLayoutIsSplit || false,
   };
 }
 
-function reducer(state: AppSessionState, action: AppSessionAction): AppSessionState {
+export function reducer(state: AppSessionState, action: AppSessionAction): AppSessionState {
   switch (action.type) {
     case 'showCalibration':
       return {
@@ -67,6 +76,7 @@ function reducer(state: AppSessionState, action: AppSessionAction): AppSessionSt
         unanalyzedData: null,
         analyzedData: null,
         recordingBlob: null,
+        sessionLayout: undefined,
         mode: 'calibration',
       };
     case 'showTrainer':
@@ -76,6 +86,7 @@ function reducer(state: AppSessionState, action: AppSessionAction): AppSessionSt
         unanalyzedData: null,
         analyzedData: null,
         recordingBlob: null,
+        sessionLayout: undefined,
         mode: 'trainer',
       };
     case 'showDashboard':
@@ -101,6 +112,7 @@ function reducer(state: AppSessionState, action: AppSessionAction): AppSessionSt
         unanalyzedData: null,
         analyzedData: null,
         recordingBlob: null,
+        sessionLayout: undefined,
         mode: 'trainer',
       };
     case 'sessionComplete':
@@ -110,6 +122,7 @@ function reducer(state: AppSessionState, action: AppSessionAction): AppSessionSt
           analyzedData: action.payload,
           unanalyzedData: null,
           recordingBlob: null,
+          sessionLayout: undefined,
           mode: 'dashboard',
         };
       }
@@ -119,6 +132,8 @@ function reducer(state: AppSessionState, action: AppSessionAction): AppSessionSt
         unanalyzedData: action.payload,
         analyzedData: null,
         recordingBlob: action.payload.blob,
+        sessionLayout: undefined,
+        sessionId: state.sessionId + 1,
         mode: 'dashboard',
       };
     case 'analysisComplete':
@@ -134,7 +149,28 @@ function reducer(state: AppSessionState, action: AppSessionAction): AppSessionSt
         analyzedData: action.payload,
         unanalyzedData: null,
         recordingBlob: null,
+        sessionLayout: undefined,
         mode: 'dashboard',
+      };
+    case 'pendingSessionLoaded':
+      return {
+        ...state,
+        unanalyzedData: action.payload.data,
+        analyzedData: null,
+        recordingBlob: action.payload.data.blob,
+        sessionLayout: action.payload.layout,
+        sessionId: state.sessionId + 1,
+        mode: 'dashboard',
+      };
+    case 'discardSession':
+      return {
+        ...state,
+        unanalyzedData: null,
+        analyzedData: null,
+        recordingBlob: null,
+        sessionLayout: undefined,
+        // Without a calibration the trainer cannot be shown.
+        mode: state.homography ? 'trainer' : 'calibration',
       };
     default:
       return state;
@@ -185,6 +221,10 @@ export function useAppSession() {
     handleSessionLoaded: (data: SessionData) => {
       dispatch({ type: 'sessionLoaded', payload: data });
     },
+    handlePendingSessionLoaded: (session: PendingSession) => {
+      dispatch({ type: 'pendingSessionLoaded', payload: session });
+    },
+    discardSession: () => dispatch({ type: 'discardSession' }),
   }), [handleCalibrationComplete]);
 
   return {

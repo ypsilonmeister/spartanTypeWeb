@@ -5,7 +5,7 @@
 import { TypingSession } from './typingSession';
 import { findTargetKey, getExpectedFinger } from './fingerAnalysis';
 import { summarizeKeystrokes } from './keystrokeStats';
-import type { CalibrationHomography } from '../types/calibration';
+import { createValidator } from './validation';
 import type { FingerName, ReplayFixture } from '../types/replay';
 import type { SessionData } from '../types/session';
 
@@ -21,54 +21,10 @@ export const UNRESOLVED = 'Unresolved';
 // Validation
 // ---------------------------------------------------------------------------
 
-function fail(field: string, expected: string): never {
-  throw new Error(`Invalid replay fixture: ${field} must be ${expected}`);
-}
-
-function object(value: unknown, field: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail(field, 'an object');
-  return value as Record<string, unknown>;
-}
-
-function array(value: unknown, field: string): unknown[] {
-  if (!Array.isArray(value)) fail(field, 'an array');
-  return value;
-}
-
-function num(value: unknown, field: string): void {
-  if (typeof value !== 'number' || !Number.isFinite(value)) fail(field, 'a finite number');
-}
-
-function str(value: unknown, field: string): void {
-  if (typeof value !== 'string') fail(field, 'a string');
-}
-
-function bool(value: unknown, field: string): void {
-  if (typeof value !== 'boolean') fail(field, 'a boolean');
-}
-
-function numbers(value: unknown, names: string[], field: string): void {
-  const record = object(value, field);
-  for (const name of names) num(record[name], `${field}.${name}`);
-}
-
-function matrix(value: unknown, field: string): void {
-  const values = array(value, field);
-  if (values.length !== 9) fail(field, 'an array of 9 numbers');
-  values.forEach((v, i) => num(v, `${field}[${i}]`));
-}
-
-function homography(value: unknown): CalibrationHomography {
-  if (Array.isArray(value)) {
-    matrix(value, 'homography');
-  } else {
-    const split = object(value, 'homography');
-    if (split.isSplit !== true) fail('homography.isSplit', 'true');
-    matrix(split.left, 'homography.left');
-    matrix(split.right, 'homography.right');
-  }
-  return value as CalibrationHomography;
-}
+const validator = createValidator('replay fixture');
+const { object, array, num, str, bool, numbers } = validator;
+// Declared so that TypeScript narrows after a failing branch.
+const fail: (field: string, expected: string) => never = validator.fail;
 
 export function parseReplayFixture(value: unknown): ReplayFixture {
   const root = object(value, 'fixture');
@@ -78,20 +34,8 @@ export function parseReplayFixture(value: unknown): ReplayFixture {
   }
   str(root.description, 'description');
 
-  const layout = object(root.layout, 'layout');
-  numbers(layout, ['width', 'height'], 'layout');
-  if (layout.isSplit !== undefined) bool(layout.isSplit, 'layout.isSplit');
-  array(layout.keys, 'layout.keys').forEach((key, i) => {
-    numbers(key, ['x', 'y', 'w', 'h'], `layout.keys[${i}]`);
-    const { label, code } = key as Record<string, unknown>;
-    str(label, `layout.keys[${i}].label`);
-    // An empty code would match nothing and also switch off the legend fallback.
-    if (code !== undefined && (typeof code !== 'string' || code === '')) {
-      fail(`layout.keys[${i}].code`, 'a non-empty string');
-    }
-  });
-
-  homography(root.homography);
+  validator.layout(root.layout);
+  validator.homography(root.homography);
   if (root.calibrationCameraSize !== undefined) {
     numbers(root.calibrationCameraSize, ['width', 'height'], 'calibrationCameraSize');
   }
@@ -114,13 +58,7 @@ export function parseReplayFixture(value: unknown): ReplayFixture {
     });
   });
 
-  const keystrokes = array(root.keystrokes, 'keystrokes');
-  keystrokes.forEach((raw, i) => {
-    const keystroke = object(raw, `keystrokes[${i}]`);
-    num(keystroke.timestamp, `keystrokes[${i}].timestamp`);
-    str(keystroke.key, `keystrokes[${i}].key`);
-    str(keystroke.code, `keystrokes[${i}].code`);
-  });
+  const keystrokes = validator.keystrokes(root.keystrokes);
 
   if (root.labels !== null) {
     const labels = array(root.labels, 'labels');

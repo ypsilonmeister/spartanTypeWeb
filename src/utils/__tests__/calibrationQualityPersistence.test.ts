@@ -52,6 +52,7 @@ describe('calibration quality persistence', () => {
       canvas: {} as HTMLCanvasElement,
       onProgress: vi.fn(),
       onComplete,
+      onError: vi.fn(),
     });
     expect(onComplete.mock.calls[0][0].calibrationQuality).toEqual(quality);
   });

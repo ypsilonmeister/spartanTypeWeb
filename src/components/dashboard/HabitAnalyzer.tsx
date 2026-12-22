@@ -1,13 +1,15 @@
 import React, { useMemo } from 'react';
 import type { KeystrokeLog } from '../../types/session';
+import { useLanguage } from '../../hooks/useLanguage';
 
 interface HabitAnalyzerProps {
   wrongKeystrokes: readonly KeystrokeLog[];
 }
 
 export const HabitAnalyzer: React.FC<HabitAnalyzerProps> = ({ wrongKeystrokes }) => {
+  const { t } = useLanguage();
   const habits = useMemo(() => {
-    const labels: { name: string, description: string, count: number }[] = [];
+    const labels: { id: string, count: number }[] = [];
 
     // Analyze specific bad habits
     let leftPinkyAvoidance = 0;
@@ -40,26 +42,26 @@ export const HabitAnalyzer: React.FC<HabitAnalyzerProps> = ({ wrongKeystrokes })
       }
     });
 
-    if (leftPinkyAvoidance > 3) labels.push({ name: 'Left Pinky Avoidance', description: 'Often using ring/middle instead of left pinky.', count: leftPinkyAvoidance });
-    if (rightPinkyAvoidance > 3) labels.push({ name: 'Right Pinky Avoidance', description: 'Often using ring/middle instead of right pinky.', count: rightPinkyAvoidance });
-    if (indexOverreach > 5) labels.push({ name: 'Index Overreach', description: 'Relying too much on index fingers for other keys.', count: indexOverreach });
-    if (thumbErrors > 2) labels.push({ name: 'Thumb Misuse', description: 'Pressing Space or Alt/Cmd with fingers other than thumb.', count: thumbErrors });
+    if (leftPinkyAvoidance > 3) labels.push({ id: 'leftPinky', count: leftPinkyAvoidance });
+    if (rightPinkyAvoidance > 3) labels.push({ id: 'rightPinky', count: rightPinkyAvoidance });
+    if (indexOverreach > 5) labels.push({ id: 'indexOverreach', count: indexOverreach });
+    if (thumbErrors > 2) labels.push({ id: 'thumbMisuse', count: thumbErrors });
 
     return labels.sort((a, b) => b.count - a.count);
   }, [wrongKeystrokes]);
 
   return (
     <div className="dashboard-card habit-analyzer">
-      <h3>Identified Habits (癖のラベリング)</h3>
+      <h3>{t('dashboard.habitsTitle')}</h3>
       {habits.length === 0 ? (
-        <p className="no-habits">Excellent! No specific bad habits detected.</p>
+        <p className="no-habits">{t('dashboard.noHabits')}</p>
       ) : (
         <ul className="habit-list">
-          {habits.map((h, i) => (
-            <li key={i} className="habit-item">
-              <span className="habit-badge">{h.name}</span>
-              <span className="habit-desc">{h.description}</span>
-              <span className="habit-count">({h.count} times)</span>
+          {habits.map((h) => (
+            <li key={h.id} className="habit-item">
+              <span className="habit-badge">{t(`dashboard.habit.${h.id}.name`)}</span>
+              <span className="habit-desc">{t(`dashboard.habit.${h.id}.description`)}</span>
+              <span className="habit-count">{t('dashboard.habitCount', { count: h.count })}</span>
             </li>
           ))}
         </ul>
