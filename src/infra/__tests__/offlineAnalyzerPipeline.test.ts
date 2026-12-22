@@ -198,20 +198,29 @@ describe('worker options', () => {
     expect(worker.numHands).toEqual([1, 2]);
   });
 
-  // Suspected defects (found by reading; see the pull request): cropActive is still false,
-  // so restoreWorkerOptions returns early and the shared worker stays at one hand.
-  it.fails('restores two hands when cancelled before the reply', () => {
+  it('restores two hands when cancelled before the reply', () => {
     const { run } = start();
     run.cancel();
     expect(worker.numHands).toEqual([1, 2]);
   });
 
-  it.fails('restores two hands when the reply arrives after the timeout', async () => {
+  it('restores two hands when the reply arrives after the timeout', async () => {
     start();
     await vi.advanceTimersByTimeAsync(5000);
     await reply();
     source.onEnded();
     expect(worker.numHands).toEqual([1, 2]);
+  });
+});
+
+describe('shared worker options', () => {
+  it('ignores the reply to an earlier restore while waiting for its own switch', async () => {
+    start();
+    worker.emit({ type: 'SET_OPTIONS_RESULT', numHands: 2, ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(controls.start).not.toHaveBeenCalled();
+    await reply();
+    expect(controls.start).toHaveBeenCalledOnce();
   });
 });
 

@@ -1,13 +1,13 @@
 import type { Key, KeyboardLayout } from '../types/kle';
 import type { Point } from '../types/geometry';
-import { matchKLEKey, expectedFingerMap } from '../utils/keyMap';
+import { findKeysForCode, expectedFingerMap } from '../utils/keyMap';
 
 /**
  * code に対応する物理キーをレイアウトから解決する。
  * 同一ラベル (ShiftLeft vs ShiftRight など) は X 座標で左右を判別する。
  */
 export function findTargetKey(layout: KeyboardLayout, code: string): Key | null {
-  const candidates = layout.keys.filter(k => matchKLEKey(k.label, code));
+  const candidates = findKeysForCode(layout.keys, code);
   if (candidates.length === 0) return null;
   if (candidates.length === 1) return candidates[0];
 
@@ -49,12 +49,20 @@ export function getExpectedFinger(
     return centerX < layout.width / 2 ? 'LeftThumb' : 'RightThumb';
   }
 
-  if (centerX < layout.width / 2) {
-    const col = Math.round(centerX - 0.5);
+  // Count columns from the leftmost key of the same half, so the width of the
+  // gap between the halves does not matter.
+  const isLeftHalf = centerX < layout.width / 2;
+  const halfStartX = Math.min(
+    ...layout.keys
+      .filter((k) => k.y + k.h / 2 < 3 && (k.x + k.w / 2 < layout.width / 2) === isLeftHalf)
+      .map((k) => k.x + k.w / 2)
+  );
+  const col = Math.round(centerX - halfStartX);
+
+  if (isLeftHalf) {
     return ['LeftPinky', 'LeftRing', 'LeftMiddle', 'LeftIndex', 'LeftIndex'][col] || 'LeftIndex';
   }
 
-  const col = Math.round(centerX - 7.5);
   return ['RightIndex', 'RightIndex', 'RightMiddle', 'RightRing', 'RightPinky'][col] || 'RightIndex';
 }
 

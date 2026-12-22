@@ -149,6 +149,8 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
   let finalizeTimer: number | null = null;
   // SET_OPTIONS(numHands: 1) が成功したときだけ切り出しを使う。
   let cropActive = false;
+  // numHands: 1 を要求済みか。応答前の cancel やタイムアウトでもワーカー側には適用されうる。
+  let optionsRequested = false;
   let settleOptions: ((ok: boolean) => void) | null = null;
 
   const closePendingBitmaps = () => {
@@ -158,7 +160,8 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
 
   // 解析中だけ numHands: 1 にしているので、realtime feedback 用に戻す。
   const restoreWorkerOptions = () => {
-    if (!cropActive) return;
+    if (!optionsRequested) return;
+    optionsRequested = false;
     cropActive = false;
     const request: SetOptionsRequest = {
       type: 'SET_OPTIONS',
@@ -359,6 +362,8 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
       }
       console.error('[Analysis] Worker detection frame error:', event.data.error);
     } else if (event.data.type === 'SET_OPTIONS_RESULT') {
+      // 直前の解析が送った復元 (numHands: 2) の応答は、この解析の切替とは無関係。
+      if (event.data.numHands !== 1) return;
       if (!event.data.ok) {
         console.warn('[Analysis] Hand tracker option change failed:', event.data.error);
       }
@@ -467,6 +472,7 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
     // 切り出し推論は numHands: 1 が前提。切替に失敗したら従来どおり全体を両手で推論する。
     new Promise<boolean>((resolve) => {
       settleOptions = resolve;
+      optionsRequested = true;
       worker.postMessage({ type: 'SET_OPTIONS', numHands: 1 } satisfies SetOptionsRequest);
       window.setTimeout(() => {
         if (settleOptions === resolve) {

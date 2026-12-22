@@ -1,5 +1,6 @@
 import type { Point } from './geometry';
 import type { CalibrationHomography, CalibrationCameraSize, CalibrationQuality } from './calibration';
+import type { KeyboardLayout } from './kle';
 
 export type HandSide = 'Left' | 'Right';
 
@@ -24,6 +25,10 @@ export interface KeystrokeLog {
 }
 
 export interface SessionData {
+  /** Absent in files exported before the field was introduced. */
+  schemaVersion?: number;
+  /** Layout the keystrokes were judged against. Absent in legacy files. */
+  layout?: KeyboardLayout;
   homography: CalibrationHomography;
   calibrationCameraSize?: CalibrationCameraSize;
   calibrationQuality?: CalibrationQuality;

@@ -83,6 +83,22 @@ Then open the URL Vite prints (typically `http://localhost:5173`).
 
 ---
 
+### Custom layouts (KLE / Vial)
+
+* **KLE JSON** works for any keyboard.
+* **Vial backups (`.vil`)** are supported only for split 3x5+3 boards wired to an 8-row matrix as follows. Other boards are rejected or placed incorrectly, so describe them in KLE instead. Only the first layer is read.
+
+| Half | Main keys (top to bottom) | Thumb keys (left to right) |
+| --- | --- | --- |
+| Left | rows 4–6, columns 10 → 6 | column 11 of rows 6, 5, 4 |
+| Right | rows 0–2, columns 0 → 4 | column 5 of rows 0, 1, 2 |
+
+### OS keyboard layout
+
+Set the OS to **US QWERTY** (or another layout with the same letter positions) while practising. Drills and finger judgement identify keys by physical position (`KeyboardEvent.code`), so with AZERTY, Dvorak and similar OS layouts, typing the displayed letter is reported as the wrong key.
+
+---
+
 ## 🗂️ Project Structure
 
 ```

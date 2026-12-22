@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchKLEKey } from '../keyMap';
+import { findKeysForCode, matchKLEKey } from '../keyMap';
 
 describe('matchKLEKey', () => {
   it.each([
@@ -21,5 +21,24 @@ describe('matchKLEKey', () => {
     ['F13', 'F13'],
   ])('does not match %j to %s', (label, code) => {
     expect(matchKLEKey(label, code)).toBe(false);
+  });
+});
+
+describe('findKeysForCode', () => {
+  const key = (label: string, w = 1) => ({ label, w });
+
+  it('prefers labelled space keys over blank ones', () => {
+    const keys = [key('', 6), key('Space', 1), key('A')];
+    expect(findKeysForCode(keys, 'Space')).toEqual([keys[1]]);
+  });
+
+  it('falls back to blank keys of 2U or wider only', () => {
+    const keys = [key(''), key('', 2), key('', 6.25), key('A')];
+    expect(findKeysForCode(keys, 'Space')).toEqual([keys[1], keys[2]]);
+  });
+
+  it('matches other codes by label alone', () => {
+    const keys = [key('Shift', 2), key('Shift', 2.75), key('')];
+    expect(findKeysForCode(keys, 'ShiftLeft')).toEqual(keys.slice(0, 2));
   });
 });

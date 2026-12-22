@@ -110,3 +110,19 @@ describe('analyzeKeystrokeAgainstTips', () => {
     expect(result?.isCorrectFinger).toBe(true);
   });
 });
+
+describe('compact split columns', () => {
+  const row = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'];
+
+  it.each([0, 1, 3])('are counted per half with a %iU gap', (gap) => {
+    const layout = parseKLE([[...row.slice(0, 5), { x: gap }, ...row.slice(5)]], true);
+    const fingers = row.map((label) => {
+      const code = `Key${label}`;
+      return getExpectedFinger(layout, code, findTargetKey(layout, code)!);
+    });
+    expect(fingers).toEqual([
+      'LeftPinky', 'LeftRing', 'LeftMiddle', 'LeftIndex', 'LeftIndex',
+      'RightIndex', 'RightIndex', 'RightMiddle', 'RightRing', 'RightPinky',
+    ]);
+  });
+});

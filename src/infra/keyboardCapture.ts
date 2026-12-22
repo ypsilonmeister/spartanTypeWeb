@@ -5,16 +5,21 @@ export interface CapturedKey {
 }
 
 export function subscribeKeyboardCapture(
-  onKeyDown: (key: CapturedKey) => void
+  onKeyDown: (key: CapturedKey) => void,
+  isSessionActive: () => boolean = () => false
 ): () => void {
   const handleKeyDown = (event: KeyboardEvent) => {
-    if (event.repeat) return;
-
     // Space normally scrolls the page or "clicks" whatever button has focus;
     // during a typing session it must only register as a typed character.
-    if (event.code === 'Space') {
+    // While a session runs, printable keys must not trigger browser shortcuts either
+    // (Firefox opens quick find on "/" and "'" and steals focus).
+    // Shortcuts with a modifier are left alone.
+    const isPrintable = event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (event.code === 'Space' || (isPrintable && isSessionActive())) {
       event.preventDefault();
     }
+
+    if (event.repeat) return;
 
     onKeyDown({
       key: event.key,
