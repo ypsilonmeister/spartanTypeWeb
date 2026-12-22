@@ -83,7 +83,12 @@ export function parseReplayFixture(value: unknown): ReplayFixture {
   if (layout.isSplit !== undefined) bool(layout.isSplit, 'layout.isSplit');
   array(layout.keys, 'layout.keys').forEach((key, i) => {
     numbers(key, ['x', 'y', 'w', 'h'], `layout.keys[${i}]`);
-    str((key as Record<string, unknown>).label, `layout.keys[${i}].label`);
+    const { label, code } = key as Record<string, unknown>;
+    str(label, `layout.keys[${i}].label`);
+    // An empty code would match nothing and also switch off the legend fallback.
+    if (code !== undefined && (typeof code !== 'string' || code === '')) {
+      fail(`layout.keys[${i}].code`, 'a non-empty string');
+    }
   });
 
   homography(root.homography);

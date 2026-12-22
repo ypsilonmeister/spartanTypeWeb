@@ -1,13 +1,14 @@
 import type { Key, KeyboardLayout } from '../types/kle';
 import type { Point } from '../types/geometry';
-import { matchKLEKey, expectedFingerMap } from '../utils/keyMap';
+import { matchesCode, expectedFingerMap } from '../utils/keyMap';
 
 /**
  * code に対応する物理キーをレイアウトから解決する。
+ * code を持たないキー (カスタム配列) はラベルで照合し、
  * 同一ラベル (ShiftLeft vs ShiftRight など) は X 座標で左右を判別する。
  */
 export function findTargetKey(layout: KeyboardLayout, code: string): Key | null {
-  const candidates = layout.keys.filter(k => matchKLEKey(k.label, code));
+  const candidates = layout.keys.filter(k => matchesCode(k, code));
   if (candidates.length === 0) return null;
   if (candidates.length === 1) return candidates[0];
 
