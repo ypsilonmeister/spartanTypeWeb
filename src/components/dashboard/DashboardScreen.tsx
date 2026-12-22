@@ -4,6 +4,8 @@ import type { SessionData, UnanalyzedSessionData } from '../../types/session';
 import type { ReplayFixture } from '../../types/replay';
 import { buildKeystrokeTreeView } from '../../domain/keystrokeTree';
 import { summarizeKeystrokes } from '../../domain/keystrokeStats';
+import { isSameLayout, parseSessionData } from '../../domain/sessionFile';
+import { downloadBlob } from '../../infra/download';
 import { useLanguage } from '../../hooks/useLanguage';
 import { ScoreSummary } from './ScoreSummary';
 import { HabitAnalyzer } from './HabitAnalyzer';
@@ -66,6 +68,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     [sessionData]
   );
 
+  // Judgements in a session belong to the layout it was recorded with.
+  const sessionLayout = sessionData?.layout ?? layout;
+  const layoutNotice = !sessionData
+    ? null
+    : !sessionData.layout
+      ? t('dashboard.layoutNotRecorded')
+      : isSameLayout(sessionData.layout, layout) ? null : t('dashboard.layoutDiffers');
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const input = e.target;
     const file = input.files?.[0];
@@ -81,10 +91,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         const session = await decodePendingSession(file);
         apply = () => onPendingSessionLoaded(session);
       } else {
-        const data = JSON.parse(await file.text()) as SessionData;
-        if (!data.keystrokes || !data.frames) {
-          throw new Error('Invalid session file format');
-        }
+        const data = parseSessionData(await file.text());
         apply = () => onSessionLoaded(data);
       }
       if (isStale()) return;
@@ -100,42 +107,24 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   const handleExportJSON = () => {
     if (!sessionData) return;
-    const jsonString = `data:text/json;charset=utf-8,${encodeURIComponent(
-      JSON.stringify(sessionData, null, 2)
-    )}`;
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', jsonString);
-    downloadAnchor.setAttribute('download', `spartan-session-${Date.now()}.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
+    downloadBlob(
+      new Blob([JSON.stringify(sessionData)], { type: 'application/json' }),
+      `spartan-session-${Date.now()}.json`
+    );
   };
 
   const handleExportReplay = () => {
     if (!replayCapture) return;
-    const url = URL.createObjectURL(
-      new Blob([JSON.stringify(replayCapture)], { type: 'application/json' })
+    downloadBlob(
+      new Blob([JSON.stringify(replayCapture)], { type: 'application/json' }),
+      `spartan-replay-${Date.now()}.json`
     );
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', url);
-    downloadAnchor.setAttribute('download', `spartan-replay-${Date.now()}.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
-    URL.revokeObjectURL(url);
   };
 
   const handleExportRecording = () => {
     if (!recordingBlob) return;
-    const url = URL.createObjectURL(recordingBlob);
     const extension = getVideoFileExtension(recordingBlob.type);
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', url);
-    downloadAnchor.setAttribute('download', `spartan-recording-${Date.now()}.${extension}`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
-    URL.revokeObjectURL(url);
+    downloadBlob(recordingBlob, `spartan-recording-${Date.now()}.${extension}`);
   };
 
   return (
@@ -223,8 +212,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <div className="heatmap-section">
             <h3>{t('dashboard.heatmapTitle')}</h3>
             <p className="subtitle">{t('dashboard.heatmapLegend')}</p>
+            {layoutNotice && <p className="subtitle" role="status">{layoutNotice}</p>}
             <div className="heatmap-scroll">
-              <KeyboardHeatmap layout={layout} byCode={stats.byCode} />
+              <KeyboardHeatmap layout={sessionLayout} byCode={stats.byCode} />
             </div>
           </div>
         </div>

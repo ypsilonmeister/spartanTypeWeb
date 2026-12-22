@@ -58,10 +58,11 @@ export const CalibrationLayoutSelectStep = ({
         <div className="calibration-upload-label">{t('calibration.uploadLabel')}</div>
         <input
           type="file"
-          accept=".json"
+          accept=".json,.vil"
           onChange={onFileUpload}
           className="calibration-file-input"
         />
+        <p className="calibration-copy is-muted">{t('calibration.vialSupport')}</p>
         {(!uploadedData || Array.isArray(uploadedData)) && (
           <label
             className="calibration-checkbox-label"

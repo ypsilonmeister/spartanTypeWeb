@@ -91,6 +91,7 @@ export function parseKLE(jsonData: unknown[], isSplit?: boolean, codes?: string[
 
 /**
  * Parses QMK/Vial keymap backup JSON into a standard split 3x5+3 layout.
+ * Only boards with the 8-row matrix wiring mapped below are supported (see README).
  * Maps active keys from the matrix array layout[0] to visual positions.
  *
  * @param data Parsed JSON object of Vial backup
@@ -104,6 +105,10 @@ export function parseVial(data: unknown): KeyboardLayout {
   }
 
   const keys: Key[] = [];
+
+  // Vial writes the number -1 for matrix positions without a switch.
+  const isEmptyCell = (code: unknown): boolean =>
+    !code || code === -1 || code === '-1' || code === 'KC_NO';
 
   const cleanKeycode = (code: string): string => {
     if (typeof code !== 'string') return '';
@@ -135,7 +140,28 @@ export function parseVial(data: unknown): KeyboardLayout {
         BSLASH: "\\",
         QUOTE: "'",
         GRAVE: "`",
-        CAPS: "Caps"
+        CAPS: "Caps",
+        // Current QMK names and their short aliases.
+        SEMICOLON: ";", SCLN: ";",
+        COMM: ",",
+        SLSH: "/",
+        BACKSPACE: "Backspace", BSPC: "Backspace",
+        ENT: "Enter",
+        SPC: "Space",
+        ESCAPE: "Esc",
+        MINS: "-",
+        EQL: "=",
+        LEFT_BRACKET: "[", LBRC: "[",
+        RIGHT_BRACKET: "]", RBRC: "]",
+        BACKSLASH: "\\", BSLS: "\\",
+        QUOT: "'",
+        GRV: "`",
+        CAPS_LOCK: "Caps",
+        LEFT_CTRL: "Ctrl", LCTL: "Ctrl", RIGHT_CTRL: "Ctrl", RCTL: "Ctrl", RCTRL: "Ctrl",
+        LEFT_SHIFT: "Shift", LSFT: "Shift", RIGHT_SHIFT: "Shift", RSFT: "Shift", RSHIFT: "Shift",
+        LEFT_ALT: "Alt", RIGHT_ALT: "Alt", RALT: "Alt",
+        LEFT_GUI: "Win", RIGHT_GUI: "Win", RGUI: "Win",
+        DELETE: "Delete", DEL: "Del"
       };
       return map[core] || core;
     }
@@ -159,7 +185,7 @@ export function parseVial(data: unknown): KeyboardLayout {
       const matrixCol = 10 - c;
       mappedCells.add(`${matrixRow},${matrixCol}`);
       const code = matrix[matrixRow][matrixCol];
-      if (code && code !== '-1' && code !== 'KC_NO') {
+      if (!isEmptyCell(code)) {
         keys.push({
           x: c,
           y: r,
@@ -182,7 +208,7 @@ export function parseVial(data: unknown): KeyboardLayout {
     if (matrix[r]) {
       mappedCells.add(`${r},11`);
       const code = matrix[r][11];
-      if (code && code !== '-1' && code !== 'KC_NO') {
+      if (!isEmptyCell(code)) {
         keys.push({
           x: 2 + i,
           y: 3,
@@ -203,7 +229,7 @@ export function parseVial(data: unknown): KeyboardLayout {
     for (let c = 0; c < 5; c++) {
       mappedCells.add(`${r},${c}`);
       const code = matrix[r][c];
-      if (code && code !== '-1' && code !== 'KC_NO') {
+      if (!isEmptyCell(code)) {
         keys.push({
           x: 7 + c,
           y: r,
@@ -224,7 +250,7 @@ export function parseVial(data: unknown): KeyboardLayout {
     if (matrix[i]) {
       mappedCells.add(`${i},5`);
       const code = matrix[i][5];
-      if (code && code !== '-1' && code !== 'KC_NO') {
+      if (!isEmptyCell(code)) {
         keys.push({
           x: 7 + i,
           y: 3,
@@ -245,7 +271,7 @@ export function parseVial(data: unknown): KeyboardLayout {
     for (let c = 0; c < row.length; c++) {
       if (mappedCells.has(`${r},${c}`)) continue;
       const code = row[c];
-      if (code && code !== '-1' && code !== 'KC_NO') {
+      if (!isEmptyCell(code)) {
         throw new Error(`Vialレイアウトに未対応のキーが含まれています (Row ${r}, Col ${c}: ${code})。\n完全なカスタム配列を使用する場合は、KLE形式のJSONを利用してください。`);
       }
     }

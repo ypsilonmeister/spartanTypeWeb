@@ -6,6 +6,7 @@ import {
   applyCalibrationHomography,
 } from './handGeometry';
 import { analyzeKeystrokeAgainstTips } from './fingerAnalysis';
+import { SESSION_SCHEMA_VERSION } from './sessionFile';
 import type {
   CalibrationCameraSize,
   CalibrationHomography,
@@ -104,6 +105,8 @@ export class TypingSession {
     });
 
     const data: SessionData = {
+      schemaVersion: SESSION_SCHEMA_VERSION,
+      layout: this.layout,
       homography: this.homography,
       calibrationCameraSize: this.calibrationCameraSize,
       calibrationQuality: this.calibrationQuality,
