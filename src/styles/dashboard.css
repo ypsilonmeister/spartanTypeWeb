@@ -323,7 +323,15 @@
 }
 
 .analysis-error {
-  color: red;
+  max-width: 600px;
+  color: var(--color-error);
+  text-align: center;
+}
+
+.analysis-error-reason {
+  color: var(--color-text-muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
 }
 
 .analysis-status {

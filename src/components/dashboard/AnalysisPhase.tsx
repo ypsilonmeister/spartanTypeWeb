@@ -5,6 +5,7 @@ import { useLanguage } from '../../hooks/useLanguage';
 import type { KeyboardLayout } from '../../types/kle';
 import type { ReplayFixture } from '../../types/replay';
 import { runOfflineAnalysis } from '../../infra/offlineAnalyzer';
+import '../../styles/cameraPreview.css';
 
 interface AnalysisPhaseProps {
   unanalyzedData: UnanalyzedSessionData;
@@ -15,7 +16,7 @@ interface AnalysisPhaseProps {
 
 export const AnalysisPhase: React.FC<AnalysisPhaseProps> = ({ unanalyzedData, layout, onAnalysisComplete, onReplayCapture }) => {
   const { t } = useLanguage();
-  const { worker, isWorkerReady, workerError } = useWorker();
+  const { worker, isWorkerReady, workerError, delegate, retry } = useWorker();
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState<string>('Preparing video for analysis...');
 
@@ -66,12 +67,24 @@ export const AnalysisPhase: React.FC<AnalysisPhaseProps> = ({ unanalyzedData, la
   return (
     <div className="analysis-phase">
       <h2 className="analysis-title">Post-Session Analysis</h2>
-      {workerError && <div className="analysis-error">Worker Error: {workerError}</div>}
-      <p className="analysis-status">{status}</p>
+      {workerError ? (
+        <div className="analysis-error" role="alert">
+          <p>{t('worker.analysisFailed')}</p>
+          <p className="analysis-error-reason">{workerError}</p>
+          <button type="button" className="worker-retry-btn" onClick={retry}>
+            {t('worker.retry')}
+          </button>
+        </div>
+      ) : (
+        <>
+          <p className="analysis-status">{status}</p>
 
-      <div className="analysis-progress">
-        <div className="analysis-progress-bar" style={{ width: `${progress}%` }} />
-      </div>
+          <div className="analysis-progress">
+            <div className="analysis-progress-bar" style={{ width: `${progress}%` }} />
+          </div>
+        </>
+      )}
+      {delegate === 'CPU' && <p className="cpu-delegate-note">{t('worker.cpuNote')}</p>}
 
       <video
         ref={videoRef}

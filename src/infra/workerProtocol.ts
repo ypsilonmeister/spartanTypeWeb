@@ -1,4 +1,5 @@
 import type { HandLandmarkerResult } from '@mediapipe/tasks-vision';
+import type { HandLandmarkerDelegate } from './createHandLandmarker';
 
 export interface InitRequest {
   type: 'INIT';
@@ -30,11 +31,12 @@ export interface DetectProfile {
   /** landmarker.detectForVideo() 単体の所要時間 (ms)。 */
   detectMs: number;
   /** 実際に初期化できた MediaPipe デリゲート。 */
-  delegate: 'GPU' | 'CPU';
+  delegate: HandLandmarkerDelegate;
 }
 
 export interface InitSuccess {
   type: 'INIT_SUCCESS';
+  delegate: HandLandmarkerDelegate;
 }
 
 export interface InitError {

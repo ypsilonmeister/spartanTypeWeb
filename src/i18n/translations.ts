@@ -145,6 +145,10 @@ export const translations: Record<Lang, Record<string, string>> = {
     'compat.issue.no-video-frame-callback': 'requestVideoFrameCallback is unavailable, so frame timing during analysis is less precise.',
     'worker.cpuNote': 'GPU is unavailable, so the CPU is used. Hand tracking may be slower.',
     'calibration.modelErrorHint': 'Could not load the hand-tracking model. Check your network connection and reload the page.',
+    'worker.retry': 'Retry',
+    'worker.failedOffline': 'Hand tracking could not start. You can still record, but the analysis may fail.',
+    'worker.failedRealtime': 'Hand tracking could not start, so instant analysis is unavailable.',
+    'worker.analysisFailed': 'Hand tracking could not start, so this recording has not been analyzed yet. Retry here. Opening Trainer or Calibration discards the recording; you can save it first with Export Recording Video (an exported video cannot be re-imported).',
   },
   ja: {
     'nav.calibration': 'キャリブレーション',
@@ -290,5 +294,9 @@ export const translations: Record<Lang, Record<string, string>> = {
     'compat.issue.no-video-frame-callback': 'requestVideoFrameCallback が利用できないため、解析時のフレーム時刻の精度が下がります。',
     'worker.cpuNote': 'GPU が使えないため CPU で実行しています。ハンドトラッキングが遅くなる場合があります。',
     'calibration.modelErrorHint': 'ハンドトラッキングのモデルを読み込めませんでした。ネットワーク接続を確認してページを再読み込みしてください。',
+    'worker.retry': '再試行',
+    'worker.failedOffline': 'ハンドトラッキングを開始できませんでした。録画はできますが、解析に失敗する可能性があります。',
+    'worker.failedRealtime': 'ハンドトラッキングを開始できないため、打鍵時即時モードは使えません。',
+    'worker.analysisFailed': 'ハンドトラッキングを開始できないため、この録画はまだ解析されていません。この画面で再試行してください。Trainer や Calibration を開くと録画は破棄されます。先に Export Recording Video で保存できます（保存した動画は再読み込みできません）。',
   },
 };

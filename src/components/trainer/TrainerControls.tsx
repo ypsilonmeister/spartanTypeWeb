@@ -6,6 +6,7 @@ import {
 } from '../../utils/mediaRecording';
 import type { CameraSource, RemoteStatus } from '../../hooks/useCameraSource';
 import type { PracticeCategory } from '../../types/practice';
+import type { HandLandmarkerDelegate } from '../../infra/createHandLandmarker';
 
 interface TrainerControlsProps {
   hasCalibration: boolean;
@@ -23,6 +24,9 @@ interface TrainerControlsProps {
   analysisMode: 'offline' | 'realtime';
   onAnalysisModeChange: (mode: 'offline' | 'realtime') => void;
   isWorkerReady: boolean;
+  workerError: string | null;
+  delegate: HandLandmarkerDelegate | null;
+  onRetryWorker: () => void;
   recordingCapability: RecordingCapability;
   onToggleRecording: () => void;
 }
@@ -43,6 +47,9 @@ export const TrainerControls = ({
   analysisMode,
   onAnalysisModeChange,
   isWorkerReady,
+  workerError,
+  delegate,
+  onRetryWorker,
   recordingCapability,
   onToggleRecording,
 }: TrainerControlsProps) => {
@@ -108,11 +115,23 @@ export const TrainerControls = ({
           {t('trainer.modeRealtime')}
         </button>
       </div>
-      {!isWorkerReady && analysisMode === 'realtime' && (
+      {!isWorkerReady && !workerError && analysisMode === 'realtime' && (
         <div className="trainer-model-loading">
           {t('trainer.modelLoading')}
         </div>
       )}
+      {workerError && (
+        <div className="trainer-worker-error" role="alert">
+          <div>
+            {t(analysisMode === 'offline' ? 'worker.failedOffline' : 'worker.failedRealtime')}
+          </div>
+          <div className="trainer-worker-error-reason">{workerError}</div>
+          <button type="button" className="worker-retry-btn" onClick={onRetryWorker}>
+            {t('worker.retry')}
+          </button>
+        </div>
+      )}
+      {delegate === 'CPU' && <div className="cpu-delegate-note">{t('worker.cpuNote')}</div>}
     </div>
 
     {isOfflineUnavailable && (

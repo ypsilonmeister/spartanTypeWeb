@@ -313,6 +313,20 @@
   opacity: 0.6;
 }
 
+.trainer-worker-error {
+  color: var(--color-warning);
+  font-size: 11px;
+  text-align: center;
+  margin-top: 2px;
+}
+
+.trainer-worker-error-reason {
+  color: var(--color-text-muted);
+  max-height: 3em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
 .trainer-model-loading {
   font-size: 11px;
   color: var(--color-warning);
