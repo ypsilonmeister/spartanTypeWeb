@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { computeHomographyLS } from '../utils/homography';
+import { computeCalibrationHomography } from '../domain/calibrationHomography';
 import {
   applyCalibrationHomography,
   landmarkToScreen,
@@ -57,32 +57,9 @@ export function useCalibrationCapture({
 
   const computedHomography = useMemo<CalibrationHomography | null>(() => {
     if (phase !== 'complete') return null;
-    const valid = captured.filter((c) => c.anchor.target !== null);
 
     try {
-      if (!activeLayout.isSplit) {
-        if (valid.length < 4) return null;
-        return computeHomographyLS(
-          valid.map((c) => c.camera),
-          valid.map((c) => c.anchor.target as Point)
-        );
-      }
-
-      const leftPts = valid.filter((c) => c.anchor.hand === 'Left');
-      const rightPts = valid.filter((c) => c.anchor.hand === 'Right');
-      if (leftPts.length < 4 || rightPts.length < 4) return null;
-
-      const leftMatrix = computeHomographyLS(
-        leftPts.map((c) => c.camera),
-        leftPts.map((c) => c.anchor.target as Point)
-      );
-      const rightMatrix = computeHomographyLS(
-        rightPts.map((c) => c.camera),
-        rightPts.map((c) => c.anchor.target as Point)
-      );
-      return leftMatrix && rightMatrix
-        ? { left: leftMatrix, right: rightMatrix, isSplit: true }
-        : null;
+      return computeCalibrationHomography(captured, !!activeLayout.isSplit);
     } catch (e) {
       console.error('Failed to compute homography', e);
       return null;
