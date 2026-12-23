@@ -27,6 +27,8 @@ function checkHeaderLength(length: number): void {
 
 export function encodePendingSession(data: UnanalyzedSessionData, layout: KeyboardLayout): Blob {
   const { blob, ...metadata } = data;
+  // Stills stay in memory only: camera images, and JSON cannot carry their Blobs.
+  delete metadata.stills;
   if (!blob || blob.size === 0) return validator.fail('video', 'non-empty');
 
   const header = new TextEncoder().encode(
@@ -84,6 +86,7 @@ export async function decodePendingSession(file: Blob): Promise<PendingSession> 
 
   const { videoMimeType, layout, ...metadata } = header;
   delete metadata.version;
+  delete metadata.stills;
   return {
     data: {
       ...(metadata as unknown as Omit<UnanalyzedSessionData, 'blob'>),

@@ -30,6 +30,7 @@ To achieve sub-millisecond typing latencies and a butter-smooth 60fps webcam fra
 ### Offline Tracking Engine (`src/utils/TypingEngine.ts`)
 * To avoid UI thread blocking during typing, no MediaPipe HandLandmarker inference runs in real-time.
 * The system records keystroke timestamps and camera feeds, then aligns and decodes finger landmarks asynchronously in a post-session analysis phase.
+* One JPEG per keystroke, the first camera frame after the keydown, is also kept during the session (`src/infra/keystrokeStillRecorder.ts`, `src/workers/stillEncoder.worker.ts`). Analysis infers these stills without playing the video (`src/infra/stillFrameSource.ts`). It analyses the recorded video instead (`src/infra/videoFrameSource.ts`) when fewer than 98% of keystrokes have a readable still (`src/domain/frameSourceChoice.ts`). Both sources implement `src/infra/frameSource.ts`. Stills are camera images held in memory only: never store or upload them.
 
 ---
 

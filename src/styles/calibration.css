@@ -32,6 +32,15 @@
   display: none;
 }
 
+/* 調整できる間だけ、タッチをスクロールではなくドラッグに使う。 */
+.calibration-canvas.is-draggable,
+.calibration-canvas.is-dragging {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .calibration-canvas.is-draggable {
   cursor: grab;
 }

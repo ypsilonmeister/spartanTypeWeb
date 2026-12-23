@@ -49,6 +49,27 @@ describe('analysis screen', () => {
     expect(render('cancelled')).not.toContain('progressbar');
   });
 
+  it('keeps the progress bar but drops the ETA while paused', () => {
+    const html = renderToStaticMarkup(
+      <AnalysisStatusView
+        screen="analyzing"
+        status="paused"
+        progress={40}
+        etaSeconds={45}
+        failure={null}
+        saveFailure={null}
+        onCancel={() => {}}
+        onRetry={() => {}}
+        onStartAgain={() => {}}
+        onSave={() => {}}
+        onDiscard={() => {}}
+      />
+    );
+    expect(html).toContain('analysis.status.paused');
+    expect(html).toContain('progressbar');
+    expect(html).not.toContain('analysis.eta');
+  });
+
   it('announces failures with their detail', () => {
     expect(render('failed')).toMatch(/role="alert".*code 4/);
   });

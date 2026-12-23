@@ -45,10 +45,17 @@ class FakeWorker {
   get detects() {
     return this.messages.filter((m) => m.type === 'DETECT');
   }
-  get numHands() {
-    return this.messages.flatMap((m) => (m.type === 'SET_OPTIONS' ? [m.numHands] : []));
+  get switches() {
+    return this.messages.filter((m) => m.type === 'SET_OPTIONS');
+  }
+  /** Requested options in order, e.g. ['1:IMAGE', '2:VIDEO']. */
+  get options() {
+    return this.switches.map((m) => `${m.numHands}:${m.runningMode}`);
   }
 }
+
+const SWITCH = '1:IMAGE';
+const RESTORE = '2:VIDEO';
 
 const bitmap = () => ({ close: vi.fn() }) as unknown as ImageBitmap;
 
@@ -108,8 +115,10 @@ function start(
   return { run, onComplete };
 }
 
-async function reply(ok = true) {
-  worker.emit({ type: 'SET_OPTIONS_RESULT', numHands: 1, ok });
+/** Replies to `request`, by default the latest switch to IMAGE. */
+async function reply(ok = true, request = worker.switches.filter((m) => m.runningMode === 'IMAGE').at(-1)) {
+  const { numHands, runningMode, requestId } = request!;
+  worker.emit({ type: 'SET_OPTIONS_RESULT', numHands, runningMode, requestId, ok });
   await vi.advanceTimersByTimeAsync(0);
 }
 
@@ -230,6 +239,13 @@ describe('expected-hand crop', () => {
 });
 
 describe('worker options', () => {
+  it('requests one hand in IMAGE mode with a request ID', () => {
+    start();
+    expect(worker.switches).toEqual([
+      { type: 'SET_OPTIONS', numHands: 1, runningMode: 'IMAGE', requestId: expect.any(String) },
+    ]);
+  });
+
   it('falls back to full frames when the change is rejected', async () => {
     start();
     await reply(false);
@@ -246,36 +262,55 @@ describe('worker options', () => {
     expect(present(100).regions).toEqual(['full']);
   });
 
-  it('restores two hands after completion', async () => {
+  it('restores two hands and VIDEO mode after completion', async () => {
     start();
     await reply();
     source.onEnded();
-    expect(worker.numHands).toEqual([1, 2]);
+    expect(worker.options).toEqual([SWITCH, RESTORE]);
   });
 
-  it('restores two hands when cancelled before the reply', () => {
+  it('restores two hands and VIDEO mode when cancelled before the reply', () => {
     const { run } = start();
     run.cancel();
-    expect(worker.numHands).toEqual([1, 2]);
+    expect(worker.options).toEqual([SWITCH, RESTORE]);
   });
 
-  it('restores two hands when the reply arrives after the timeout', async () => {
+  it('restores two hands and VIDEO mode when the reply arrives after the timeout', async () => {
     start();
     await vi.advanceTimersByTimeAsync(5000);
     await reply();
     source.onEnded();
-    expect(worker.numHands).toEqual([1, 2]);
+    expect(worker.options).toEqual([SWITCH, RESTORE]);
   });
 });
 
 describe('shared worker options', () => {
   it('ignores the reply to an earlier restore while waiting for its own switch', async () => {
+    start().run.cancel();
+    const restore = worker.switches[1];
     start();
-    worker.emit({ type: 'SET_OPTIONS_RESULT', numHands: 2, ok: true });
-    await vi.advanceTimersByTimeAsync(0);
+    await reply(true, restore);
     expect(controls.start).not.toHaveBeenCalled();
     await reply();
     expect(controls.start).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])('is started only by its own reply after a cancelled run (stale ok: %s)', async (staleOk) => {
+    start().run.cancel();
+    const [first, restore] = worker.switches;
+    start();
+    await reply(staleOk, first);
+    await reply(true, restore);
+    expect(controls.start).not.toHaveBeenCalled();
+    await reply();
+    expect(controls.start).toHaveBeenCalledOnce();
+    expect(present(100).regions).toEqual(['expected', 'other']);
+  });
+
+  it('gives every switch and restore its own request ID', () => {
+    start().run.cancel();
+    start().run.cancel();
+    expect(new Set(worker.switches.map((m) => m.requestId)).size).toBe(4);
   });
 });
 
@@ -338,7 +373,7 @@ describe('cancel', () => {
     expect(worker.listeners.size).toBe(0);
     expect(controls.cancel).toHaveBeenCalledOnce();
     expect(frame.bitmaps[1].close).toHaveBeenCalledOnce();
-    expect(worker.numHands).toEqual([1, 2]);
+    expect(worker.options).toEqual([SWITCH, RESTORE]);
   });
 });
 
@@ -467,7 +502,7 @@ describe('errors', () => {
     expect(onError).toHaveBeenCalledExactlyOnceWith(new Error('decode failed'));
     expect(onComplete).not.toHaveBeenCalled();
     expect(worker.listeners.size).toBe(0);
-    expect(worker.numHands).toEqual([1, 2]);
+    expect(worker.options).toEqual([SWITCH, RESTORE]);
   });
 
   it('does not complete after an error while a finalize retry is queued', async () => {
@@ -511,7 +546,10 @@ describe('errors', () => {
 describe('progress', () => {
   const estimates = () => onProgress.mock.calls.flatMap(([p]) => (p.remainingMs === undefined ? [] : [p.remainingMs]));
   const statuses = () => onProgress.mock.calls.flatMap(([p]) => (p.status ? [p.status] : []));
-  const profiled = (message: object, detectMs: number) => ({ ...message, profile: { detectMs, delegate: 'CPU' } });
+  const profiled = (message: object, detectMs: number) => ({
+    ...message,
+    profile: { detectMs, delegate: 'CPU', runningMode: 'IMAGE' },
+  });
 
   it('emits status codes', async () => {
     start();
@@ -848,5 +886,66 @@ describe('approach (ambiguous keystrokes)', () => {
     const fixture = parseReplayFixture(JSON.parse(JSON.stringify(onReplayCapture.mock.calls[0][0])));
     expect(fixture.approachFrames).toMatchObject([{ keystrokeIndex: 0, timestamp: 100, pressTimestamp: 200 }]);
     expect(replaySession(fixture).keystrokes).toEqual(data.keystrokes);
+  });
+});
+
+describe('analysis coverage', () => {
+  const coverage = (onComplete: Mock<(data: SessionData) => void>) =>
+    onComplete.mock.calls[0][0].analysisCoverage;
+
+  it('counts every keystroke of an analyzed frame, with or without hands', async () => {
+    const { onComplete } = start([['KeyA', 100], ['KeyA', 100], ['KeyA', 400]]);
+    await reply(false);
+    present(100);
+    present(400);
+    worker.emit(result('full', 100, 100, KEY_A));
+    worker.emit(result('full', 400));
+    source.onEnded();
+    expect(coverage(onComplete)).toEqual({ totalKeystrokes: 3, processedKeystrokes: 3 });
+  });
+
+  it('leaves unreached keystrokes out', async () => {
+    const { onComplete } = start([['KeyA', 100], ['KeyA', 5000]]);
+    await reply();
+    present(100);
+    worker.emit(result('expected', 100, 100, KEY_A));
+    source.onEnded();
+    expect(coverage(onComplete)).toEqual({ totalKeystrokes: 2, processedKeystrokes: 1 });
+  });
+
+  it('counts a frame that fell back to the other hand once', async () => {
+    const { onComplete } = start();
+    await reply();
+    present(100);
+    worker.emit(result('expected', 100));
+    worker.emit(result('other', 100, 100, KEY_A));
+    source.onEnded();
+    expect(coverage(onComplete)).toEqual({ totalKeystrokes: 1, processedKeystrokes: 1 });
+  });
+
+  it('does not count a failed detection', async () => {
+    const { onComplete } = start();
+    await reply();
+    present(100);
+    worker.emit({ type: 'DETECT_ERROR', error: 'boom', timestamp: 100, requestId: 'expected' });
+    source.onEnded();
+    expect(coverage(onComplete)).toEqual({ totalKeystrokes: 1, processedKeystrokes: 0 });
+  });
+
+  it('does not count a frame still pending at the finalize timeout', async () => {
+    const { onComplete } = start();
+    await reply();
+    present(100);
+    source.onEnded();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(coverage(onComplete)).toEqual({ totalKeystrokes: 1, processedKeystrokes: 0 });
+  });
+
+  it('reports interruption and recovery as statuses', async () => {
+    start();
+    await reply();
+    source.onInterrupted?.();
+    source.onResumed?.();
+    expect(onProgress.mock.calls.flatMap(([p]) => p.status ?? []).slice(-2)).toEqual(['paused', 'analyzing']);
   });
 });

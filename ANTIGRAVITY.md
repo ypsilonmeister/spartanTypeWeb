@@ -52,6 +52,7 @@ We have defined custom developer skills specifically for this repository inside 
 
 ### Offline Tracking Engine (`src/utils/TypingEngine.ts`)
 * The system records keystroke timestamps and camera feeds, then aligns and decodes finger landmarks asynchronously in a post-session analysis phase (`AnalysisPhase.tsx`) to guarantee zero-latency typing.
+* One JPEG per keystroke, the first camera frame after the keydown, is also kept during the session (`src/infra/keystrokeStillRecorder.ts`, `src/workers/stillEncoder.worker.ts`). Analysis infers these stills without playing the video (`src/infra/stillFrameSource.ts`). It analyses the recorded video instead (`src/infra/videoFrameSource.ts`) when fewer than 98% of keystrokes have a readable still (`src/domain/frameSourceChoice.ts`). Both sources implement `src/infra/frameSource.ts`. Stills are camera images held in memory only: never store or upload them.
 
 ---
 

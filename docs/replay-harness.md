@@ -38,15 +38,21 @@ With `?replay=1` the analyzer also infers, for every keystroke that has one, the
 `calibrationQuality`, so the judgement constants (`JUDGEMENT` in `domain/fingerAnalysis.ts`) can be
 re-tuned without recording again. The app's verdict only reads them for ambiguous keystrokes.
 Older captures have neither field and replay without approach and with an unmeasured residual.
+A `stills` capture has no frame before most keydowns: only a neighbouring keystroke's still that
+falls within that 100 ms can serve. To tune the approach constants, record a capture whose
+`frameSource` is `video` (for example by analysing a saved `.spartan-pending` file).
 
 ## Clock
 
 `frames[].timestamp` and `keystrokes[].timestamp` are both in session time (ms, 0 = session start).
-The analyzer converts video time once: `sessionMs = videoMs + videoOriginOffsetMs`.
+`frameSource` says which images the landmarks came from: `stills` (one JPEG per keystroke, already
+in session time) or `video` (the recording). Absent means `video`.
+
+For video, the analyzer converts video time once: `sessionMs = videoMs + videoOriginOffsetMs`.
 
 `videoOriginOffsetMs` is (video t=0) − (session start). It is signed and normally negative,
 because recording starts before the session does. It is already applied to `frames`, so replay
-only validates it. When the field is absent the offset was **not measured** (older captures, or
+only validates it. A `stills` capture never has the field. For `video`, its absence means the offset was **not measured** (older captures, or
 the first draw was skipped); 0 was assumed and those captures cannot be corrected afterwards.
 
 ## Privacy
@@ -76,6 +82,6 @@ reach (at most 1.5U), so such strokes count against the app-visible accuracy but
 
 - Frames are stored after crop selection and hand merging. Replay re-measures side assignment,
   homography, frame matching, finger judgement and aggregation. A change to frame targeting,
-  cropping or `needsOtherHandInference` needs a new capture.
+  cropping, `needsOtherHandInference` or the MediaPipe running mode needs a new capture.
 - The fixtures in `src/domain/__tests__/fixtures/replay/` are **synthetic**. They guard against
   regressions and say nothing about real-world accuracy.

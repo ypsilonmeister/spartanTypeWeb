@@ -10,6 +10,7 @@ import type { SessionData } from '../../types/session';
 import type { WorkerRequest, WorkerResponse } from '../workerProtocol';
 
 class FakeVideo {
+
   currentTime = 0;
   duration = 10;
   videoWidth = 1280;
@@ -60,8 +61,10 @@ class FakeWorker {
   removeEventListener() {
     this.listener = null;
   }
+  switches: Extract<WorkerRequest, { type: 'SET_OPTIONS' }>[] = [];
   postMessage(message: WorkerRequest) {
     if (message.type === 'DETECT') this.detects.push(message);
+    else if (message.type === 'SET_OPTIONS') this.switches.push(message);
   }
   emit(data: WorkerResponse) {
     this.listener?.({ data } as MessageEvent<WorkerResponse>);
@@ -107,7 +110,8 @@ async function start(times: number[], crop: boolean) {
     onComplete,
     onError,
   });
-  worker.emit({ type: 'SET_OPTIONS_RESULT', numHands: 1, ok: crop });
+  const { numHands, runningMode, requestId } = worker.switches[0];
+  worker.emit({ type: 'SET_OPTIONS_RESULT', numHands, runningMode, requestId, ok: crop });
   await flush();
   video.emit('loadeddata');
   await flush();
@@ -126,6 +130,8 @@ async function start(times: number[], crop: boolean) {
 
 beforeEach(() => {
   vi.stubGlobal('window', globalThis);
+  // フレームソースはタブの表示状態を見る。
+  vi.stubGlobal('document', { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} });
   createBitmap.mockImplementation(async () => bitmap());
   vi.stubGlobal('createImageBitmap', createBitmap);
   drawImage.mockReset();

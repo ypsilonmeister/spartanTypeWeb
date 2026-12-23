@@ -37,3 +37,14 @@ describe('estimateRemainingMs', () => {
     expect(estimate({ currentTimeSec: 40, remainingTargets: 0 })).toBe(0);
   });
 });
+
+describe('without playback (keystroke stills)', () => {
+  it('needs no duration: only the inference work remains', () => {
+    expect(estimateRemainingMs({ remainingTargets: 10, inferenceMs: 300, timedTargets: 2 })).toBe(1500);
+    expect(estimateRemainingMs({ remainingTargets: 0, inferenceMs: 0, timedTargets: 0 })).toBe(0);
+  });
+
+  it('is unknown until a target has been timed', () => {
+    expect(estimateRemainingMs({ remainingTargets: 10, inferenceMs: 0, timedTargets: 0 })).toBeNull();
+  });
+});

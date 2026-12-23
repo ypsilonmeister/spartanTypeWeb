@@ -21,10 +21,9 @@ interface CalibrationCameraPanelProps {
   onCameraSourceChange: (source: CameraSource) => void;
   onSubmitAnswer: (answer: string) => void;
   onRestartRemote: () => void;
-  onCanvasMouseDown: (event: React.MouseEvent<HTMLCanvasElement>) => void;
-  onCanvasMouseMove: (event: React.MouseEvent<HTMLCanvasElement>) => void;
-  onCanvasMouseUp: () => void;
-  onCanvasMouseLeave: () => void;
+  onCanvasPointerDown: (event: React.PointerEvent<HTMLCanvasElement>) => void;
+  onCanvasPointerMove: (event: React.PointerEvent<HTMLCanvasElement>) => void;
+  onCanvasPointerEnd: (event: React.PointerEvent<HTMLCanvasElement>) => void;
 }
 
 export const CalibrationCameraPanel = ({
@@ -43,10 +42,9 @@ export const CalibrationCameraPanel = ({
   onCameraSourceChange,
   onSubmitAnswer,
   onRestartRemote,
-  onCanvasMouseDown,
-  onCanvasMouseMove,
-  onCanvasMouseUp,
-  onCanvasMouseLeave,
+  onCanvasPointerDown,
+  onCanvasPointerMove,
+  onCanvasPointerEnd,
 }: CalibrationCameraPanelProps) => {
   const { t } = useLanguage();
 
@@ -73,10 +71,11 @@ export const CalibrationCameraPanel = ({
         className={`camera-canvas calibration-canvas${
           phase === 'complete' ? (draggedPointIndex !== null ? ' is-dragging' : ' is-draggable') : ''
         }`}
-        onMouseDown={onCanvasMouseDown}
-        onMouseMove={onCanvasMouseMove}
-        onMouseUp={onCanvasMouseUp}
-        onMouseLeave={onCanvasMouseLeave}
+        onPointerDown={onCanvasPointerDown}
+        onPointerMove={onCanvasPointerMove}
+        onPointerUp={onCanvasPointerEnd}
+        onPointerCancel={onCanvasPointerEnd}
+        onLostPointerCapture={onCanvasPointerEnd}
       />
     </div>
 

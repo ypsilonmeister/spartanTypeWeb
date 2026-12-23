@@ -25,6 +25,15 @@ export function isRealtimeRequestId(requestId: string | undefined): boolean {
   return !!requestId?.startsWith(REALTIME_PREFIX);
 }
 
+// home-check と同じく、リセットしないので run や再マウントをまたいでも一意になる。
+let setOptionsSequence = 0;
+
+export function createSetOptionsRequestId(): string {
+  return `set-options:${++setOptionsSequence}`;
+}
+
+export type HandRunningMode = 'IMAGE' | 'VIDEO';
+
 export interface InitRequest {
   type: 'INIT';
 }
@@ -38,12 +47,15 @@ export interface DetectRequest {
 }
 
 /**
- * 推論オプションの切替。オフライン解析は「期待する手」だけを切り出して numHands: 1 で
- * 推論し、終わったら realtime feedback 用に 2 へ戻す (ワーカーは両者で共有)。
+ * 推論オプションの切替。オフライン解析は「期待する手」だけを切り出して numHands: 1 の
+ * IMAGE モードで推論し、終わったら realtime feedback 用に 2 と VIDEO へ戻す
+ * (ワーカーは両者で共有)。応答は requestId で対応付ける。
  */
 export interface SetOptionsRequest {
   type: 'SET_OPTIONS';
   numHands: number;
+  runningMode: HandRunningMode;
+  requestId: string;
 }
 
 export type WorkerRequest = InitRequest | DetectRequest | SetOptionsRequest;
@@ -52,10 +64,12 @@ export type WorkerRequest = InitRequest | DetectRequest | SetOptionsRequest;
  * 計測用のワーカー側実測値。isAnalysisProfilingEnabled のときに付与される。
  */
 export interface DetectProfile {
-  /** landmarker.detectForVideo() 単体の所要時間 (ms)。 */
+  /** landmarker.detect() / detectForVideo() 単体の所要時間 (ms)。 */
   detectMs: number;
   /** 実際に初期化できた MediaPipe デリゲート。 */
   delegate: HandLandmarkerDelegate;
+  /** 実際に推論に使ったモード。 */
+  runningMode: HandRunningMode;
 }
 
 export interface InitSuccess {
@@ -88,6 +102,8 @@ export interface DetectError {
 export interface SetOptionsResult {
   type: 'SET_OPTIONS_RESULT';
   numHands: number;
+  runningMode: HandRunningMode;
+  requestId: string;
   ok: boolean;
   error?: string;
 }

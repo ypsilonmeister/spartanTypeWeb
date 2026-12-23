@@ -43,6 +43,10 @@ export function parseReplayFixture(value: unknown): ReplayFixture {
   bool(root.isMirrored, 'isMirrored');
   if (root.videoOriginOffsetMs !== undefined) num(root.videoOriginOffsetMs, 'videoOriginOffsetMs');
 
+  if (root.frameSource !== undefined && root.frameSource !== 'stills' && root.frameSource !== 'video') {
+    fail('frameSource', '"stills" or "video"');
+  }
+
   array(root.frames, 'frames').forEach((raw, i) => {
     const frame = object(raw, `frames[${i}]`);
     num(frame.timestamp, `frames[${i}].timestamp`);
