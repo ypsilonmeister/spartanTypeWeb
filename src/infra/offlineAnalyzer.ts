@@ -14,9 +14,16 @@ import {
   type CropRect,
 } from '../domain/frameCrop';
 import { estimateRemainingMs } from '../domain/analysisEta';
+import { chooseFrameSource, countUncoveredKeystrokes } from '../domain/frameSourceChoice';
 import type { KeyboardLayout } from '../types/kle';
 import type { ReplayFixture, ReplayFrame } from '../types/replay';
-import type { HandData, HandSide, SessionData, UnanalyzedSessionData } from '../types/session';
+import type {
+  FrameSourceKind,
+  HandData,
+  HandSide,
+  SessionData,
+  UnanalyzedSessionData,
+} from '../types/session';
 import { mapMediaPipeResults } from '../utils/mediapipeUtils';
 import {
   createSetOptionsRequestId,
@@ -26,13 +33,10 @@ import {
   type SetOptionsRequest,
   type WorkerResponse,
 } from './workerProtocol';
-import {
-  createVideoFrameSource,
-  type CaptureRegion,
-  type FrameDecision,
-  type VideoFrameSource,
-} from './videoFrameSource';
-import { createAnalysisProfiler } from './analysisProfiler';
+import { createVideoFrameSource } from './videoFrameSource';
+import { createStillFrameSource } from './stillFrameSource';
+import type { CaptureRegion, FrameDecision, FrameSource } from './frameSource';
+import { createAnalysisProfiler, type AnalysisProfiler } from './analysisProfiler';
 
 const ANALYSIS_PLAYBACK_RATE = 3;
 const MAX_PENDING_FRAMES = 2;
@@ -41,8 +45,8 @@ const FINALIZE_RETRY_DELAY_MS = 100;
 /**
  * 打鍵あたりの推論フレーム。既定は keydown 以降の最初の 1 枚 (F=1)。
  * 実測: 推論は端末によらず入力解像度に依存せず、Blackview Tab 7 Pro (Mali-G57) で
- * 150〜190ms/frame。wall ≈ max(duration / 3, 打鍵数 × F × 推論時間) になるので、
- * F を増やすのは精度データを見てから。
+ * 150〜190ms/frame。wall は静止画の解析で ≈ 打鍵数 × F × 推論時間、動画の解析で
+ * ≈ max(duration / 3, 打鍵数 × F × 推論時間) になるので、F を増やすのは精度データを見てから。
  */
 const FRAME_TARGET_OPTIONS: FrameTargetSelectorOptions = DEFAULT_FRAME_TARGET_OPTIONS;
 
@@ -79,7 +83,7 @@ const REGION_FULL = 'full';
 const REGION_EXPECTED = 'expected';
 const REGION_OTHER = 'other';
 
-/** 切り出したフレーム 1 枚ぶんの進行状態 (動画時刻で引く)。 */
+/** 切り出したフレーム 1 枚ぶんの進行状態 (映像源の時刻で引く)。 */
 interface PendingCrop {
   keystrokeIndices: number[];
   rects: Partial<Record<string, CropRect>>;
@@ -125,6 +129,123 @@ export interface OfflineAnalysisRun {
 }
 
 export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnalysisRun {
+  const { unanalyzedData, layout, onProgress, onComplete, onError } = options;
+  const { keystrokes, stills } = unanalyzedData;
+
+  const profiler = createAnalysisProfiler();
+
+  if (!unanalyzedData.blob) {
+    const session = new TypingSession(
+      layout,
+      unanalyzedData.homography,
+      unanalyzedData.calibrationCameraSize,
+      unanalyzedData.calibrationQuality
+    );
+    session.loadKeystrokes(keystrokes);
+    onComplete({ ...JSON.parse(session.exportSession()), ...measuredOffsetField(unanalyzedData) });
+    return { cancel: () => {} };
+  }
+
+  profiler.note(
+    'session.durationSec',
+    unanalyzedData.recordingDurationMs
+      ? Number((unanalyzedData.recordingDurationMs / 1000).toFixed(2))
+      : 'unknown'
+  );
+  profiler.note('session.keystrokes', keystrokes.length);
+  profiler.note('analysis.maxPendingFrames', MAX_PENDING_FRAMES);
+  profiler.note('analysis.frameTargetOffsetsMs', FRAME_TARGET_OPTIONS.offsetsMs.join(','));
+  if (stills) {
+    profiler.count('stills.count', stills.items.length);
+    profiler.count(
+      'stills.totalKB',
+      Math.round(stills.items.reduce((sum, still) => sum + still.image.size, 0) / 1024)
+    );
+    profiler.count('stills.uncovered', countUncoveredKeystrokes(keystrokes, stills));
+    profiler.count('stills.skipped', stills.stats.skipped);
+    profiler.count('stills.failed', stills.stats.failed);
+    profiler.count('stills.timeoutCaptures', stills.stats.timeoutCaptures);
+  }
+
+  let cancelled = false;
+  let attempt: AnalysisAttempt | null = null;
+  let drainTimer: number | null = null;
+
+  const clearDrainTimer = () => {
+    if (drainTimer !== null) {
+      window.clearTimeout(drainTimer);
+      drainTimer = null;
+    }
+  };
+
+  /**
+   * 静止画が読めなかったので録画動画の解析に切り替える。ワーカーは共有で応答に実行 ID が無いため、
+   * 静止画側の推論がすべて返ってから始める。
+   */
+  const fallBackToVideo = (abandoned: AnalysisAttempt) => {
+    abandoned.abandon();
+    let retries = 0;
+    const waitForReplies = () => {
+      drainTimer = null;
+      if (cancelled) return;
+      if (abandoned.pendingFrames() > 0) {
+        if (retries++ < FINALIZE_MAX_RETRIES) {
+          drainTimer = window.setTimeout(waitForReplies, FINALIZE_RETRY_DELAY_MS);
+          return;
+        }
+        abandoned.cancel();
+        profiler.report('offline analysis (failed)');
+        onError(new Error('Timed out waiting for the hand tracker before analysing the video.'));
+        return;
+      }
+      abandoned.cancel();
+      profiler.note('analysis.fallback', 'stills-unreadable');
+      onProgress({ progress: 0, remainingMs: null });
+      startAttempt('video');
+    };
+    waitForReplies();
+  };
+
+  const startAttempt = (kind: FrameSourceKind) => {
+    attempt = createAnalysisAttempt(options, kind, profiler, fallBackToVideo);
+    attempt.start();
+  };
+
+  startAttempt(chooseFrameSource(keystrokes, stills));
+
+  return {
+    cancel: () => {
+      cancelled = true;
+      clearDrainTimer();
+      attempt?.cancel();
+    },
+  };
+}
+
+/** 測れた原点差だけを出力に含める。 */
+function measuredOffsetField({ videoOriginOffsetMs }: UnanalyzedSessionData) {
+  return Number.isFinite(videoOriginOffsetMs) ? { videoOriginOffsetMs } : {};
+}
+
+interface AnalysisAttempt {
+  start: () => void;
+  /** フレーム供給を止め、以後は応答を数えるだけにする。 */
+  abandon: () => void;
+  pendingFrames: () => number;
+  /** 後始末をしてワーカー設定を戻す。以後は何も呼ばない。 */
+  cancel: () => void;
+}
+
+/**
+ * 1 つの映像源による解析。セッション・目標・対応表・集計はここに閉じているので、
+ * やり直すときに前の試行の中身は結果へ混ざらない。
+ */
+function createAnalysisAttempt(
+  options: OfflineAnalysisOptions,
+  sourceKind: FrameSourceKind,
+  profiler: AnalysisProfiler,
+  onStillsUnreadable: (attempt: AnalysisAttempt) => void
+): AnalysisAttempt {
   const {
     unanalyzedData,
     layout,
@@ -136,8 +257,8 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
     onError,
     onReplayCapture,
   } = options;
+  const stills = sourceKind === 'stills' ? unanalyzedData.stills : undefined;
 
-  const profiler = createAnalysisProfiler();
   // ワーカーへ送った時刻を「動画時刻|領域」で引くための表。転送 + キュー待ちの算出に使う。
   const frameSentAt = new Map<string, number>();
   const pendingCrops = new Map<number, PendingCrop>();
@@ -152,16 +273,12 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
 
   // 打鍵時刻はセッション開始が 0、動画時刻は録画の先頭が 0 で、原点が違う。
   // 保存・比較はすべてセッション時刻で行い、変換はこのファイルで一度だけする:
-  //   sessionMs = videoMs + videoOriginOffsetMs
-  // 動画時刻のままのもの (pendingCrops / frameSentAt / worker / onFrame) は識別キー。
-  // 未計測は 0 として扱う。
-  const measuredOffsetMs = Number.isFinite(unanalyzedData.videoOriginOffsetMs)
-    ? unanalyzedData.videoOriginOffsetMs
-    : undefined;
-  const videoOriginOffsetMs = measuredOffsetMs ?? 0;
-  const offsetField = measuredOffsetMs === undefined
-    ? {}
-    : { videoOriginOffsetMs: measuredOffsetMs };
+  //   sessionMs = frameMs + originOffsetMs
+  // 映像源の時刻のままのもの (pendingCrops / frameSentAt / worker / onFrame) は識別キー。
+  // 静止画の時刻は元からセッション時刻なので原点差は適用しない。動画で未計測なら 0 として扱う。
+  const offsetField = stills ? {} : measuredOffsetField(unanalyzedData);
+  const originOffsetMs = offsetField.videoOriginOffsetMs ?? 0;
+  const outputFields = { ...offsetField, frameSource: sourceKind };
 
   const frameTargets = createFrameTargetSelector(
     unanalyzedData.keystrokes.map((k) => k.timestamp),
@@ -171,29 +288,26 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
     (k) => expectedHandForKeystroke(layout, k.code)
   );
 
-  if (!unanalyzedData.blob) {
-    session.loadKeystrokes(unanalyzedData.keystrokes);
-    onComplete({ ...JSON.parse(session.exportSession()), ...offsetField });
-    return { cancel: () => {} };
-  }
-
   session.startSession();
 
   const capturedFrames: ReplayFrame[] = [];
   let cancelled = false;
+  let abandoned = false;
   let failed = false;
   let completed = false;
   let pendingFrames = 0;
   let frameCounter = 0;
   let isFinalized = false;
   let finalizeRetryCount = 0;
-  let frameSource: VideoFrameSource | null = null;
+  let frameSource: FrameSource | null = null;
+  /** 復号できなかった静止画の時刻。 */
+  const unreadableStills = new Set<number>();
   let finalizeTimer: number | null = null;
   // 解析用の SET_OPTIONS が成功したときだけ切り出しを使う。
   let cropActive = false;
   // Restoring depends on the request, not on the reply: a cancel or timeout can come first.
   let optionsRequested = false;
-  // 自分の切替要求。共有ワーカーには前の run の応答も届く。
+  // 自分の切替要求。共有ワーカーには前の run や試行の応答も届く。
   let optionsRequestId: string | null = null;
   let optionsTimer: number | null = null;
   const frameWork = new Map<number, FrameWork>();
@@ -310,7 +424,7 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
       calibrationCameraSize: unanalyzedData.calibrationCameraSize,
       frameSize: { width: canvas.width, height: canvas.height },
       isMirrored: mirror,
-      ...offsetField,
+      ...outputFields,
       frames: capturedFrames,
       keystrokes: unanalyzedData.keystrokes.map(({ timestamp, key, code }) => ({ timestamp, key, code })),
       labels: null,
@@ -318,7 +432,7 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
     completed = true;
     onComplete({
       ...parsed,
-      ...offsetField,
+      ...outputFields,
       analysisCoverage: {
         totalKeystrokes: unanalyzedData.keystrokes.length,
         processedKeystrokes: processedKeystrokes.size,
@@ -351,13 +465,20 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
   };
 
   const remainingMs = (): number | null => {
-    const { abandoned } = frameTargets.stats();
+    const playback = stills
+      ? {}
+      : {
+          videoDurationSec: video.duration,
+          recordingDurationMs: unanalyzedData.recordingDurationMs,
+          currentTimeSec: video.currentTime,
+          playbackRate: ANALYSIS_PLAYBACK_RATE,
+        };
     return estimateRemainingMs({
-      videoDurationSec: video.duration,
-      recordingDurationMs: unanalyzedData.recordingDurationMs,
-      currentTimeSec: video.currentTime,
-      playbackRate: ANALYSIS_PLAYBACK_RATE,
-      remainingTargets: Math.max(0, frameTargets.targetCount() - abandoned - settledTargets),
+      ...playback,
+      remainingTargets: Math.max(
+        0,
+        frameTargets.targetCount() - frameTargets.stats().abandoned - settledTargets
+      ),
       inferenceMs: timedInferenceMs,
       timedTargets,
     });
@@ -374,11 +495,16 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
       timedTargets += work.targets;
       timedInferenceMs += work.inferenceMs;
     }
-    onProgress({ remainingMs: remainingMs() });
+    // 動画の進捗は再生位置。静止画には再生が無いので、片付いた目標の割合にする。
+    const total = frameTargets.targetCount();
+    const progress = stills && total > 0
+      ? { progress: ((settledTargets + frameTargets.stats().abandoned) / total) * 100 }
+      : {};
+    onProgress({ ...progress, remainingMs: remainingMs() });
   };
 
-  const recordFrame = (hands: HandData[], videoMs: number) => {
-    const timestamp = videoMs + videoOriginOffsetMs;
+  const recordFrame = (hands: HandData[], frameMs: number) => {
+    const timestamp = frameMs + originOffsetMs;
     profiler.measure('postprocess.processFrame', () => {
       session.processFrame(hands, timestamp, canvas.width, canvas.height, mirror);
     });
@@ -398,7 +524,7 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
     });
   };
 
-  // 推論キューが空いた。'wait' で止めていれば再生を再開する。
+  // 推論キューが空いた。'wait' で止めていれば供給を再開する。
   const releaseSlot = () => {
     pendingFrames--;
     frameSource?.resume();
@@ -410,6 +536,12 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
       (event.data.type === 'DETECT_RESULT' || event.data.type === 'DETECT_ERROR') &&
       (isHomeCheckRequestId(event.data.requestId) || isRealtimeRequestId(event.data.requestId))
     ) {
+      return;
+    }
+
+    // 打ち切った試行は、残りの推論が返るのを数えるだけ。
+    if (abandoned) {
+      if (event.data.type === 'DETECT_RESULT' || event.data.type === 'DETECT_ERROR') pendingFrames--;
       return;
     }
 
@@ -522,18 +654,9 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
     return regions;
   };
 
-  worker.addEventListener('message', handleWorkerMessage);
-
-  frameSource = createVideoFrameSource({
-    blob: unanalyzedData.blob,
-    video,
-    canvas,
-    playbackRate: ANALYSIS_PLAYBACK_RATE,
-    expectedDurationSeconds: unanalyzedData.recordingDurationMs
-      ? unanalyzedData.recordingDurationMs / 1000
-      : undefined,
-    decideFrame: (timestampMs): FrameDecision => {
-      const sessionMs = timestampMs + videoOriginOffsetMs;
+  const sourceCallbacks = {
+    decideFrame: (timestampMs: number): FrameDecision => {
+      const sessionMs = timestampMs + originOffsetMs;
       if (!frameTargets.wants(sessionMs)) return 'skip';
       if (pendingFrames >= MAX_PENDING_FRAMES) return 'wait';
       // capture を返した時点で確定させる。onFrame (createImageBitmap 後) まで待つと、
@@ -548,7 +671,7 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
       });
       return { action: 'capture', regions: regionsFor(timestampMs, keystrokeIndices) };
     },
-    onFrame: (image, timestamp, regionId) => {
+    onFrame: (image: ImageBitmap, timestamp: number, regionId: string) => {
       if (regionId === REGION_OTHER) {
         // フォールバック用。期待する手の結果が出るまで手元に置く。
         const pending = pendingCrops.get(timestamp);
@@ -558,88 +681,139 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
       }
       postDetect(image, timestamp, regionId);
     },
-    onProgress: (progress) => onProgress({ progress, remainingMs: remainingMs() }),
-    onInterrupted: () => onProgress({ status: 'paused' }),
-    onResumed: () => onProgress({ status: 'analyzing' }),
-    onLoaded: (width, height, duration) => {
+    onLoaded: (width: number, height: number, duration?: number) => {
       console.log(
-        `[Analysis] Video metadata loaded. Resolution: ${width}x${height}, Duration: ${duration.toFixed(2)}s`
+        `[Analysis] ${stills ? 'Keystroke stills' : 'Video metadata'} loaded. Resolution: ${width}x${height}` +
+        (duration === undefined ? '' : `, Duration: ${duration.toFixed(2)}s`)
       );
-      profiler.note('video.resolution', `${width}x${height}`);
-      profiler.note('video.durationSec', Number(duration.toFixed(2)));
+      if (duration !== undefined) {
+        profiler.note('video.resolution', `${width}x${height}`);
+        profiler.note('video.durationSec', Number(duration.toFixed(2)));
+      }
       onProgress({ status: 'analyzing' });
     },
     onEnded: () => {
-      console.log('[Analysis] Video ended event fired. Finalizing...');
+      console.log('[Analysis] All frames supplied. Finalizing...');
       finalize();
     },
     onError: fail,
-    profiler,
-  });
-
-  profiler.note(
-    'session.durationSec',
-    unanalyzedData.recordingDurationMs
-      ? Number((unanalyzedData.recordingDurationMs / 1000).toFixed(2))
-      : 'unknown'
-  );
-  profiler.note('session.keystrokes', unanalyzedData.keystrokes.length);
-  profiler.note('analysis.playbackRate', ANALYSIS_PLAYBACK_RATE);
-  profiler.note('analysis.videoOriginOffsetMs', measuredOffsetMs ?? 'unmeasured');
-  profiler.note('analysis.maxPendingFrames', MAX_PENDING_FRAMES);
-  profiler.note('analysis.frameTargetOffsetsMs', FRAME_TARGET_OPTIONS.offsetsMs.join(','));
-  profiler.note('analysis.frameTargets', frameTargets.targetCount());
-  profiler.note(
-    'video.frameCallback',
-    'requestVideoFrameCallback' in video ? 'requestVideoFrameCallback' : 'requestAnimationFrame'
-  );
-
-  const startFrameSource = () => {
-    if (!cancelled) frameSource?.start();
   };
 
-  onProgress({ status: 'preparing' });
-  // 切り出し推論は numHands: 1 が前提。切替に失敗したら従来どおりフレーム全体を推論する。
-  // 切り出しが無効でも、間引いたフレーム間を追跡しないよう IMAGE モードには切り替える。
-  new Promise<boolean>((resolve) => {
-    settleOptions = resolve;
-    optionsRequested = true;
-    optionsRequestId = createSetOptionsRequestId();
-    worker.postMessage({
-      type: 'SET_OPTIONS',
-      ...ANALYSIS_WORKER_OPTIONS,
-      // 切り出さないときは全体を推論するので、両手のままにする。
-      numHands: EXPECTED_HAND_CROP.enabled
-        ? ANALYSIS_WORKER_OPTIONS.numHands
-        : DEFAULT_WORKER_OPTIONS.numHands,
-      requestId: optionsRequestId,
-    } satisfies SetOptionsRequest);
-    optionsTimer = window.setTimeout(() => {
-      optionsTimer = null;
-      if (settleOptions === resolve) {
-        settleOptions = null;
-        resolve(false);
-      }
-    }, EXPECTED_HAND_CROP.setOptionsTimeoutMs);
-  }).then((ok) => {
-    cropActive = EXPECTED_HAND_CROP.enabled && ok;
-    if (!ok) {
-      console.warn('[Analysis] Could not switch the hand tracker to IMAGE mode; analysing full frames.');
+  const handleStillError = (timestampMs: number, error: unknown) => {
+    if (!stills) return;
+    console.warn('[Analysis] Could not read a keystroke still:', error);
+    profiler.count('stills.decodeErrors');
+    pendingCrops.delete(timestampMs);
+    settleFrame(timestampMs, false);
+    unreadableStills.add(timestampMs);
+    if (chooseFrameSource(unanalyzedData.keystrokes, stills, unreadableStills) === 'video') {
+      onStillsUnreadable(attempt);
     }
-    let cropNote = 'disabled';
-    if (EXPECTED_HAND_CROP.enabled) {
-      cropNote = ok
-        ? `on (width ${EXPECTED_HAND_CROP.widthRatio}, fallback ${EXPECTED_HAND_CROP.fallbackToOtherHand})`
-        : 'off (option change failed)';
-    }
-    profiler.note('analysis.expectedHandCrop', cropNote);
-    startFrameSource();
-  });
+  };
 
-  return {
+  const createSource = (): FrameSource => {
+    if (stills) {
+      return createStillFrameSource({
+        ...sourceCallbacks,
+        stills,
+        canvas,
+        onFrameError: handleStillError,
+        profiler,
+      });
+    }
+    return createVideoFrameSource({
+      ...sourceCallbacks,
+      // runOfflineAnalysis は blob が無ければ試行を作らない。
+      blob: unanalyzedData.blob!,
+      video,
+      canvas,
+      playbackRate: ANALYSIS_PLAYBACK_RATE,
+      expectedDurationSeconds: unanalyzedData.recordingDurationMs
+        ? unanalyzedData.recordingDurationMs / 1000
+        : undefined,
+      onProgress: (progress) => onProgress({ progress, remainingMs: remainingMs() }),
+      onInterrupted: () => onProgress({ status: 'paused' }),
+      onResumed: () => onProgress({ status: 'analyzing' }),
+      profiler,
+    });
+  };
+
+  const noteSource = () => {
+    profiler.note('analysis.frameSource', sourceKind);
+    profiler.note('analysis.frameTargets', frameTargets.targetCount());
+    if (stills) return;
+    profiler.note('analysis.playbackRate', ANALYSIS_PLAYBACK_RATE);
+    profiler.note(
+      'analysis.videoOriginOffsetMs',
+      offsetField.videoOriginOffsetMs ?? 'unmeasured'
+    );
+    profiler.note(
+      'video.frameCallback',
+      'requestVideoFrameCallback' in video ? 'requestVideoFrameCallback' : 'requestAnimationFrame'
+    );
+  };
+
+  const startFrameSource = () => {
+    if (!cancelled && !abandoned) frameSource?.start();
+  };
+
+  const start = () => {
+    worker.addEventListener('message', handleWorkerMessage);
+    frameSource = createSource();
+    noteSource();
+
+    onProgress({ status: 'preparing' });
+    // 切り出し推論は numHands: 1 が前提。切替に失敗したら従来どおりフレーム全体を推論する。
+    // 切り出しが無効でも、間引いたフレーム間を追跡しないよう IMAGE モードには切り替える。
+    new Promise<boolean>((resolve) => {
+      settleOptions = resolve;
+      optionsRequested = true;
+      optionsRequestId = createSetOptionsRequestId();
+      worker.postMessage({
+        type: 'SET_OPTIONS',
+        ...ANALYSIS_WORKER_OPTIONS,
+        // 切り出さないときは全体を推論するので、両手のままにする。
+        numHands: EXPECTED_HAND_CROP.enabled
+          ? ANALYSIS_WORKER_OPTIONS.numHands
+          : DEFAULT_WORKER_OPTIONS.numHands,
+        requestId: optionsRequestId,
+      } satisfies SetOptionsRequest);
+      optionsTimer = window.setTimeout(() => {
+        optionsTimer = null;
+        if (settleOptions === resolve) {
+          settleOptions = null;
+          resolve(false);
+        }
+      }, EXPECTED_HAND_CROP.setOptionsTimeoutMs);
+    }).then((ok) => {
+      cropActive = EXPECTED_HAND_CROP.enabled && ok;
+      if (!ok) {
+        console.warn('[Analysis] Could not switch the hand tracker to IMAGE mode; analysing full frames.');
+      }
+      let cropNote = 'disabled';
+      if (EXPECTED_HAND_CROP.enabled) {
+        cropNote = ok
+          ? `on (width ${EXPECTED_HAND_CROP.widthRatio}, fallback ${EXPECTED_HAND_CROP.fallbackToOtherHand})`
+          : 'off (option change failed)';
+      }
+      profiler.note('analysis.expectedHandCrop', cropNote);
+      startFrameSource();
+    });
+  };
+
+  const attempt: AnalysisAttempt = {
+    start,
+    abandon: () => {
+      abandoned = true;
+      frameSource?.cancel();
+      frameSource = null;
+      closePendingBitmaps();
+    },
+    pendingFrames: () => pendingFrames,
     cancel: () => {
       cancelled = true;
       cleanup();
-    }
+    },
   };
+  return attempt;
 }

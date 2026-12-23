@@ -1,6 +1,6 @@
 import type { CalibrationCameraSize, CalibrationHomography } from './calibration';
 import type { KeyboardLayout } from './kle';
-import type { HandData, HandSide } from './session';
+import type { FrameSourceKind, HandData, HandSide } from './session';
 
 export type FingerName = `${HandSide}${'Thumb' | 'Index' | 'Middle' | 'Ring' | 'Pinky'}`;
 
@@ -29,6 +29,8 @@ export interface ReplayFixture {
   isMirrored: boolean;
   /** 記録時に測った原点差 (ms)。frames には加算済みなので、リプレイでは適用しない。 */
   videoOriginOffsetMs?: number;
+  /** Absent means 'video'. */
+  frameSource?: FrameSourceKind;
   frames: ReplayFrame[];
   keystrokes: ReplayKeystroke[];
   /** Finger actually used, one per keystroke; null = unlabelled. */
