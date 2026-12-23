@@ -54,6 +54,9 @@ function printReport(replay, path, m) {
   console.log(`attribution accuracy: ${format(m.attributionAccuracy)}`);
   console.log(`sensitivity:          ${format(m.sensitivity)}`);
   console.log(`false reject rate:    ${format(m.falseRejectRate)}`);
+  console.log(`false accept rate:    ${format(m.falseAcceptRate)}`);
+  const { outOfReach, ambiguous, other } = m.undeterminedReasons;
+  console.log(`undetermined reasons: out of reach ${outOfReach}, ambiguous ${ambiguous}, other ${other}`);
   const { correctFinger, wrongFinger, unresolved } = m.groups;
   console.log(
     `undetermined per group: correct-finger ${correctFinger.undetermined}/${correctFinger.total}, ` +
@@ -67,7 +70,7 @@ function printReport(replay, path, m) {
   );
   if (noFingerRule > 0) {
     console.log(
-      'NOTE: the app marks "no finger rule" strokes as wrong when a fingertip is within 1.5U, ' +
+      'NOTE: the app marks "no finger rule" strokes as wrong when a fingertip is within reach, ' +
         'so they count against app-visible accuracy while being excluded from the rates above.'
     );
   }

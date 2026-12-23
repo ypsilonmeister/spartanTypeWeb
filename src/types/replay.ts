@@ -1,4 +1,4 @@
-import type { CalibrationCameraSize, CalibrationHomography } from './calibration';
+import type { CalibrationCameraSize, CalibrationHomography, CalibrationQuality } from './calibration';
 import type { KeyboardLayout } from './kle';
 import type { FrameSourceKind, HandData, HandSide } from './session';
 
@@ -7,6 +7,15 @@ export type FingerName = `${HandSide}${'Thumb' | 'Index' | 'Middle' | 'Ring' | '
 export interface ReplayFrame {
   timestamp: number;
   /** Full-frame normalized coordinates, after uncrop and hand merging. */
+  hands: HandData[];
+}
+
+/** 打鍵の約 100ms 前のフレーム。hands は対応付け前の全手 (元フレーム座標)。 */
+export interface ReplayApproachFrame {
+  keystrokeIndex: number;
+  /** どちらもセッション時刻 (原点差は適用済み)。 */
+  timestamp: number;
+  pressTimestamp: number;
   hands: HandData[];
 }
 
@@ -32,6 +41,9 @@ export interface ReplayFixture {
   /** Absent means 'video'. */
   frameSource?: FrameSourceKind;
   frames: ReplayFrame[];
+  /** 無い記録は残差未計測・接近量なしで再生する。 */
+  calibrationQuality?: CalibrationQuality;
+  approachFrames?: ReplayApproachFrame[];
   keystrokes: ReplayKeystroke[];
   /** Finger actually used, one per keystroke; null = unlabelled. */
   labels: FingerName[] | null;

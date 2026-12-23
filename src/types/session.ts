@@ -24,6 +24,8 @@ export interface KeystrokeLog {
   expectedFinger?: string | string[];
   isCorrectFinger?: boolean;
   distanceU?: number;
+  confidence?: number;
+  undeterminedReason?: 'out-of-reach' | 'ambiguous';
 }
 
 /** どの映像源から指を判定したか。無いのは 'video'。 */

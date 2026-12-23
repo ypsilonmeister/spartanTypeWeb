@@ -74,14 +74,15 @@ describe('TypingSession.exportSession with tagged frames', () => {
 
   it('leaves a skipped keystroke unjudged even next to another key frame', () => {
     const { keystrokes, frames } = record(0);
-    expect(typeof keystrokes[0].isCorrectFinger).toBe('boolean');
-    expect(keystrokes[1].isCorrectFinger).toBeUndefined();
+    // この手は指が密集していて判定は unknown になりうる。ここで見るのは対応付けだけ。
+    expect(keystrokes[0].predictedFinger).toBeDefined();
+    expect(keystrokes[1].predictedFinger).toBeUndefined();
     expect(frames[0].keystrokeIndex).toBe(0);
   });
 
   it('keeps the nearest-frame rule and frame shape without tags', () => {
     const { keystrokes, frames } = record();
-    expect(typeof keystrokes[1].isCorrectFinger).toBe('boolean');
+    expect(keystrokes[1].predictedFinger).toBeDefined();
     expect(Object.keys(frames[0])).toEqual(['timestamp', 'mappedTips']);
   });
 });

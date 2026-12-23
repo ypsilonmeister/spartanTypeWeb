@@ -364,3 +364,102 @@ describe('integration with IMAGE mode and coverage', () => {
     expect(onProgress.mock.calls.slice(-2).map(([p]) => p.status)).toEqual(['paused', 'analyzing']);
   });
 });
+
+describe('approach from neighbouring stills (#28)', () => {
+  /** 打鍵の 30ms 後に静止画が 1 枚ずつある KeyA の列。 */
+  function at(timestamps: number[]) {
+    const stills = makeStills(timestamps.length);
+    stills.items.forEach((still, i) => { still.timestampMs = timestamps[i] + 30; });
+    runOfflineAnalysis({
+      unanalyzedData: {
+        blob: new Blob(),
+        stills,
+        keystrokes: timestamps.map((timestamp) => ({ timestamp, key: 'a', code: 'KeyA' })),
+        homography: HOMOGRAPHY,
+      },
+      layout,
+      worker: worker as unknown as Worker,
+      video: {} as HTMLVideoElement,
+      canvas: {} as HTMLCanvasElement,
+      onProgress,
+      onComplete,
+      onError,
+    });
+  }
+
+  /** 左手の小指と薬指だけがキーの近くにある結果。同じ高さなら指が決まらない。 */
+  async function emitHand(index: number, pinkyY = 250) {
+    const { requestId, timestamp } = worker.detects[index];
+    const normalize = (x: number, y: number) => ({ x: (1280 - x) / 1280, y: y / 720, z: 0 });
+    const landmarks = Array.from({ length: 21 }, () => normalize(600, 700));
+    landmarks[0] = normalize(100, 600);
+    landmarks[20] = normalize(205, pinkyY);
+    landmarks[16] = normalize(245, 250);
+    worker.emit({
+      type: 'DETECT_RESULT',
+      requestId,
+      timestamp,
+      results: { landmarks: [landmarks], handednesses: [] },
+    });
+    await flush();
+  }
+
+  it('uses the previous keystroke still when it is within 100ms', async () => {
+    at([1000, 1080]);
+    await options(false);
+    await emitHand(0);
+    await emitHand(1);
+    expect(worker.detects[2]).toMatchObject({ requestId: 'approach:1110:1030:full', timestamp: 1030 });
+    await emitHand(2, 170);
+    await vi.advanceTimersByTimeAsync(100);
+    const [first, second] = onComplete.mock.calls[0][0].keystrokes;
+    expect(first.undeterminedReason).toBe('ambiguous');
+    expect(second).toMatchObject({ predictedFinger: 'LeftPinky', isCorrectFinger: true });
+  });
+
+  it('judges on the single still when no earlier one is close enough', async () => {
+    at([1000, 1400]);
+    await options(false);
+    await emitHand(0);
+    await emitHand(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(worker.detects).toHaveLength(2);
+    expect(onComplete.mock.calls[0][0].keystrokes.map((k) => k.undeterminedReason))
+      .toEqual(['ambiguous', 'ambiguous']);
+    expect(profile().counters['approach.unavailable']).toBe(2);
+  });
+
+  it('keeps the press image when only the approach region fails', async () => {
+    // 1 枚目の静止画の呼び出し順: 復号、押下の全体、接近量の全体。
+    vi.mocked(createImageBitmap)
+      .mockResolvedValueOnce({ close: vi.fn() } as unknown as ImageBitmap)
+      .mockResolvedValueOnce({ close: vi.fn() } as unknown as ImageBitmap)
+      .mockRejectedValueOnce(new Error('no memory'));
+    at([1000, 1080]);
+    await options(false);
+    await emitHand(0);
+    await emitHand(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(worker.detects).toHaveLength(2);
+    expect(createVideoFrameSource).not.toHaveBeenCalled();
+    expect(onComplete.mock.calls[0][0].frames.map((f) => f.timestamp)).toEqual([1030, 1110]);
+  });
+
+  it('does not wait for an unsent approach inference when falling back to the video', async () => {
+    broken = new Set([2]);
+    at([1000, 1080, 1160]);
+    await options(false);
+    let finish!: (image: ImageBitmap) => void;
+    vi.mocked(createImageBitmap).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await emitHand(1);
+    await emitHand(0);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(createVideoFrameSource).toHaveBeenCalledOnce();
+    const close = vi.fn();
+    finish({ close } as unknown as ImageBitmap);
+    await flush();
+    expect(close).toHaveBeenCalledOnce();
+    expect(worker.detects).toHaveLength(2);
+    expect(onError).not.toHaveBeenCalled();
+  });
+});

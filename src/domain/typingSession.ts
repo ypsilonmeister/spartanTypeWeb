@@ -4,6 +4,7 @@ import {
   landmarkToScreen,
   assignHandSidesByCameraX,
   applyCalibrationHomography,
+  matchHandsToPress,
 } from './handGeometry';
 import { analyzeKeystrokeAgainstTips } from './fingerAnalysis';
 import { SESSION_SCHEMA_VERSION } from './sessionFile';
@@ -14,6 +15,7 @@ import type {
 } from '../types/calibration';
 import type {
   HandData,
+  HandSide,
   FrameLog,
   KeystrokeLog,
   SessionData,
@@ -27,8 +29,22 @@ const FINGERS = [
   { index: 20, name: 'Pinky' }
 ];
 
+/** 打鍵の約 100ms 前のフレーム。押下フレームの手と一緒に渡す。 */
+export interface ApproachRecord {
+  keystrokeIndex: number;
+  hands: HandData[];
+  timestamp: number;
+  pressHands: HandData[];
+  pressTimestamp: number;
+  canvasWidth: number;
+  canvasHeight: number;
+  mirror?: boolean;
+}
+
 export class TypingSession {
   private frames: FrameLog[] = [];
+  // frames とは別に持つ。混ぜると findNearestFrame が押下フレームとして選びうる。
+  private approaches = new Map<number, { tips: Record<string, Point>; pressTimestamp: number }>();
   private keystrokes: KeystrokeLog[] = [];
   private isRecording = false;
   private sortedFramesCache: FrameLog[] | null = null;
@@ -56,6 +72,7 @@ export class TypingSession {
   public startSession() {
     this.frames = [];
     this.keystrokes = [];
+    this.approaches.clear();
     this.sortedFramesCache = null;
     this.isRecording = true;
   }
@@ -105,7 +122,12 @@ export class TypingSession {
         return { ...ks, isCorrectFinger: undefined };
       }
 
-      const analysis = analyzeKeystrokeAgainstTips(this.layout, ks.code, frame.mappedTips);
+      // 判定に使うフレームが接近量を取ったときの押下フレームと違えば、手の対応が崩れる。
+      const approach = this.approaches.get(index);
+      const analysis = analyzeKeystrokeAgainstTips(this.layout, ks.code, frame.mappedTips, {
+        residualU: this.calibrationQuality?.rmsResidualU,
+        approachTips: approach?.pressTimestamp === frame.timestamp ? approach.tips : undefined,
+      });
       if (!analysis) {
         return { ...ks, isCorrectFinger: undefined };
       }
@@ -129,7 +151,23 @@ export class TypingSession {
     keystroke: KeystrokeLog,
     frame: FrameLog
   ) {
-    return analyzeKeystrokeAgainstTips(this.layout, keystroke.code, frame.mappedTips);
+    return analyzeKeystrokeAgainstTips(this.layout, keystroke.code, frame.mappedTips, {
+      residualU: this.calibrationQuality?.rmsResidualU,
+    });
+  }
+
+  /** 1 打鍵につき 1 回だけ呼ぶ。押下フレーム以降の時刻のものは使わない。 */
+  public recordApproach(record: ApproachRecord): void {
+    const { keystrokeIndex, hands, pressHands, canvasWidth, canvasHeight, mirror = true } = record;
+    if (this.approaches.has(keystrokeIndex)) {
+      throw new Error(`Approach already recorded for keystroke ${keystrokeIndex}`);
+    }
+    const sides = matchHandsToPress(hands, pressHands, canvasWidth, canvasHeight, mirror);
+    const { mappedTips } = this.mapHandsToTips(hands, canvasWidth, canvasHeight, mirror, sides);
+    this.approaches.set(keystrokeIndex, {
+      tips: record.timestamp < record.pressTimestamp ? mappedTips : {},
+      pressTimestamp: record.pressTimestamp,
+    });
   }
 
   /**
@@ -141,7 +179,9 @@ export class TypingSession {
     hands: HandData[],
     canvasWidth: number,
     canvasHeight: number,
-    mirror = true
+    mirror = true,
+    /** 左右の指定。指定したときは、含まれない手を捨てる。 */
+    sides?: ReadonlyMap<HandData, HandSide>
   ): { mappedTips: Record<string, Point>; uiPointers: Point[] } {
     const mappedTips: Record<string, Point> = {};
     const uiPointers: Point[] = [];
@@ -149,9 +189,10 @@ export class TypingSession {
     const transformHeight = this.calibrationCameraSize?.height || canvasHeight;
 
     if (hands && hands.length > 0) {
-      const assignedSides = assignHandSidesByCameraX(hands, canvasWidth, mirror);
+      const assignedSides = sides ?? assignHandSidesByCameraX(hands, canvasWidth, mirror);
 
       for (const hand of hands) {
+        if (sides && !sides.has(hand)) continue;
         const side = assignedSides.get(hand) ?? hand.handedness;
 
         const indexTip = hand.landmarks[8];

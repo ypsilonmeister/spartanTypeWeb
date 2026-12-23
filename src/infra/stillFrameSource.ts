@@ -54,7 +54,10 @@ export function createStillFrameSource(options: StillFrameSourceOptions): FrameS
             : createImageBitmap(image);
         })
       );
-      const failure = results.find((result) => result.status === 'rejected');
+      // 補助の領域の失敗は、その領域を飛ばすだけにする。
+      const failure = results.find(
+        (result, i): result is PromiseRejectedResult => result.status === 'rejected' && !regions[i].optional
+      );
       if (cancelled || failure) {
         for (const result of results) {
           if (result.status === 'fulfilled') result.value.close();

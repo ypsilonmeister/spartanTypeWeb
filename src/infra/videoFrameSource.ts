@@ -142,7 +142,11 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): FrameS
     for (const region of regions) {
       profiler.count('frames.capturedRegions');
       const endBitmapSpan = profiler.span('decode.createImageBitmap');
-      bitmapForRegion(region)
+      // Promise で包むので、optional な領域は同期の例外 (drawImage) も下の catch に入る。
+      const pending = region.optional
+        ? new Promise<ImageBitmap>((resolve) => resolve(bitmapForRegion(region)))
+        : bitmapForRegion(region);
+      pending
         .then((bitmap) => {
           endBitmapSpan();
           if (phase !== 'active') {
@@ -153,7 +157,10 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): FrameS
         })
         .catch((error) => {
           endBitmapSpan();
-          fail(error);
+          if (!region.optional) fail(error);
+          else if (phase === 'active') {
+            console.warn(`[Analysis] Optional frame region "${region.id}" could not be captured:`, error);
+          }
         });
     }
   };

@@ -63,7 +63,7 @@ describe('analyzeKeystrokeAgainstTips', () => {
     expect(analyzeKeystrokeAgainstTips(split36, 'Digit1', {})).toBeNull();
   });
 
-  it('picks the nearest finger and confirms a correct finger within 1.5U', () => {
+  it('picks the nearest finger and confirms a correct finger within reach', () => {
     const fKey = findTargetKey(standard, 'KeyF')!;
     const center = { x: fKey.x + fKey.w / 2, y: fKey.y + fKey.h / 2 };
     const tips: Record<string, Point> = {
@@ -77,7 +77,7 @@ describe('analyzeKeystrokeAgainstTips', () => {
     expect(result?.distanceU).toBeCloseTo(0.1, 5);
   });
 
-  it('leaves isCorrectFinger undefined when nearest tip is farther than 1.5U', () => {
+  it('leaves isCorrectFinger undefined when nearest tip is out of reach', () => {
     const fKey = findTargetKey(standard, 'KeyF')!;
     const center = { x: fKey.x + fKey.w / 2, y: fKey.y + fKey.h / 2 };
     const tips: Record<string, Point> = {
@@ -90,7 +90,7 @@ describe('analyzeKeystrokeAgainstTips', () => {
     expect(result?.distanceU).toBeCloseTo(5, 5);
   });
 
-  it('falls into the >1.5U branch with Unknown predicted finger when no tips are mapped', () => {
+  it('falls into the out-of-reach branch with Unknown predicted finger when no tips are mapped', () => {
     const result = analyzeKeystrokeAgainstTips(standard, 'KeyF', {});
     expect(result).not.toBeNull();
     expect(result?.predictedFinger).toBe('Unknown');

@@ -70,6 +70,46 @@ export function assignHandSidesByCameraX<T extends HandLike>(
   return sides;
 }
 
+/** 押下フレームの手と同じ手とみなす手首の移動量の上限 (フレーム幅比)。暫定値。 */
+const MAX_WRIST_TRAVEL_RATIO = 0.12;
+
+/**
+ * 打鍵前のフレーム (qHands) の左右を、押下フレーム (pressHands) の手との対応で決める。
+ *
+ * 中央線では決めない。切り出しは中央で重なるため、片手だけの結果は中央を越えると
+ * 反対側になり、左右の切り出しに同じ手が 2 回写ることもある。手首の近い順に 1 対 1 で
+ * 対応させて押下側の左右を引き継ぎ、遠い手・余った手は結果に含めない。
+ */
+export function matchHandsToPress<T extends HandLike>(
+  qHands: T[],
+  pressHands: T[],
+  canvasWidth: number,
+  canvasHeight: number,
+  mirror: boolean
+): Map<T, HandSide> {
+  const pressSides = assignHandSidesByCameraX(pressHands, canvasWidth, mirror);
+  const pairs: { q: T; press: T; distance: number }[] = [];
+  for (const q of qHands) {
+    for (const press of pressHands) {
+      const a = q.landmarks[0];
+      const b = press.landmarks[0];
+      if (!a || !b) continue;
+      const distance = Math.hypot((a.x - b.x) * canvasWidth, (a.y - b.y) * canvasHeight);
+      if (distance <= MAX_WRIST_TRAVEL_RATIO * canvasWidth) pairs.push({ q, press, distance });
+    }
+  }
+
+  const sides = new Map<T, HandSide>();
+  const used = new Set<T>();
+  for (const { q, press } of pairs.sort((a, b) => a.distance - b.distance)) {
+    const side = pressSides.get(press);
+    if (side === undefined || sides.has(q) || used.has(press)) continue;
+    sides.set(q, side);
+    used.add(press);
+  }
+  return sides;
+}
+
 /**
  * 検出された手をカメラ画面上のX位置で左右に割り当てる。
  *

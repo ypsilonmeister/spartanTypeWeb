@@ -13,10 +13,11 @@ import {
   uncropHands,
   type CropRect,
 } from '../domain/frameCrop';
+import { approachCandidates } from '../domain/fingerAnalysis';
 import { estimateRemainingMs } from '../domain/analysisEta';
 import { chooseFrameSource, countUncoveredKeystrokes } from '../domain/frameSourceChoice';
 import type { KeyboardLayout } from '../types/kle';
-import type { ReplayFixture, ReplayFrame } from '../types/replay';
+import type { ReplayApproachFrame, ReplayFixture, ReplayFrame } from '../types/replay';
 import type {
   FrameSourceKind,
   HandData,
@@ -82,6 +83,17 @@ const DEFAULT_WORKER_OPTIONS = { numHands: 2, runningMode: 'VIDEO' } as const;
 const REGION_FULL = 'full';
 const REGION_EXPECTED = 'expected';
 const REGION_OTHER = 'other';
+/** 打鍵前フレーム (Q) の全体画像の領域 id。推論には使うときに切り出す・複製する。 */
+const REGION_APPROACH = 'approach';
+const APPROACH_REQUEST_PREFIX = 'approach:';
+/**
+ * 接近量に使うフレーム Q: keydown の 100ms 前以降で最初のフレーム。録画のフレーム間隔が
+ * 100ms 以下なら押下フレーム P とは必ず別になる。押下側の選択・統計・ETA には混ぜない。
+ */
+const APPROACH_TARGET_OPTIONS: FrameTargetSelectorOptions = {
+  ...DEFAULT_FRAME_TARGET_OPTIONS,
+  offsetsMs: [-100],
+};
 
 /** 切り出したフレーム 1 枚ぶんの進行状態 (映像源の時刻で引く)。 */
 interface PendingCrop {
@@ -100,6 +112,36 @@ export interface OfflineAnalysisProgress {
   status?: OfflineAnalysisStatus;
   /** null while there is not enough data for an estimate. */
   remainingMs?: number | null;
+}
+
+/** 保持している Q の画像。使う打鍵がなく、切り出し中でもなくなったら閉じる。 */
+interface ApproachImage {
+  qMs: number;
+  bitmap: ImageBitmap | null;
+  users: Set<number>;
+  cropsInFlight: number;
+  released: boolean;
+}
+
+/** 接近量の推論 1 回ぶん (Q の 1 領域)。 */
+interface ApproachJob {
+  requestId: string;
+  pMs: number;
+  image: ApproachImage;
+  region: 'left' | 'right' | 'full';
+  rect?: CropRect;
+  keystrokeIndices: number[];
+}
+
+/** 押下フレーム P 1 枚ぶんの作業 (動画時刻で引く)。 */
+interface PressWork {
+  keystrokeIndices: number[];
+  /** P の最終結果 (逆の手を含む)。 */
+  pressHands: HandData[];
+  /** 未実行の接近量推論。1 件ずつ順に実行する。 */
+  queue: ApproachJob[];
+  /** 打鍵ごとの Q の時刻と、集まった手。 */
+  approaches: Map<number, { qMs: number; hands: HandData[]; inferred: boolean }>;
 }
 
 /** Inference bookkeeping of one captured frame, for the ETA and the coverage. */
@@ -155,6 +197,7 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
   profiler.note('session.keystrokes', keystrokes.length);
   profiler.note('analysis.maxPendingFrames', MAX_PENDING_FRAMES);
   profiler.note('analysis.frameTargetOffsetsMs', FRAME_TARGET_OPTIONS.offsetsMs.join(','));
+  profiler.note('analysis.approachOffsetsMs', APPROACH_TARGET_OPTIONS.offsetsMs.join(','));
   if (stills) {
     profiler.count('stills.count', stills.items.length);
     profiler.count(
@@ -263,6 +306,15 @@ function createAnalysisAttempt(
   const frameSentAt = new Map<string, number>();
   const pendingCrops = new Map<number, PendingCrop>();
   const mirror = unanalyzedData.isMirrored ?? true;
+  const pressWorks = new Map<number, PressWork>();
+  /** 推論枠を持っている P。最初の推論を送ってから片付くまで 1 枠。 */
+  const heldSlots = new Set<number>();
+  /** 送って応答がまだの推論。枠とは一致しない (接近量の切り出し中は枠だけを持つ)。 */
+  const inFlight = new Set<string>();
+  const approachImages = new Map<number, ApproachImage>();
+  const approachImageByKeystroke = new Map<number, ApproachImage>();
+  const approachJobs = new Map<string, ApproachJob>();
+  const pressAssigned = new Set<number>();
 
   const session = new TypingSession(
     layout,
@@ -284,6 +336,10 @@ function createAnalysisAttempt(
     unanalyzedData.keystrokes.map((k) => k.timestamp),
     FRAME_TARGET_OPTIONS
   );
+  const approachTargets = createFrameTargetSelector(
+    unanalyzedData.keystrokes.map((k) => k.timestamp),
+    APPROACH_TARGET_OPTIONS
+  );
   const keystrokeSides: (HandSide | null)[] = unanalyzedData.keystrokes.map(
     (k) => expectedHandForKeystroke(layout, k.code)
   );
@@ -291,6 +347,7 @@ function createAnalysisAttempt(
   session.startSession();
 
   const capturedFrames: ReplayFrame[] = [];
+  const capturedApproaches: ReplayApproachFrame[] = [];
   let cancelled = false;
   let abandoned = false;
   let failed = false;
@@ -317,6 +374,33 @@ function createAnalysisAttempt(
   // Keystrokes whose frame was actually analyzed (a frame without hands counts).
   const processedKeystrokes = new Set<number>();
   let settleOptions: ((ok: boolean) => void) | null = null;
+
+  const closeIfUnused = (image: ApproachImage) => {
+    if (image.users.size > 0 || image.cropsInFlight > 0) return;
+    image.bitmap?.close();
+    image.bitmap = null;
+    approachImages.delete(image.qMs);
+  };
+
+  const dropApproachUser = (keystrokeIndex: number) => {
+    const image = approachImageByKeystroke.get(keystrokeIndex);
+    if (!image) return;
+    approachImageByKeystroke.delete(keystrokeIndex);
+    image.users.delete(keystrokeIndex);
+    closeIfUnused(image);
+  };
+
+  const releaseApproaches = () => {
+    for (const image of approachImages.values()) {
+      image.released = true;
+      image.users.clear();
+      closeIfUnused(image);
+    }
+    approachImageByKeystroke.clear();
+    approachJobs.clear();
+    pressWorks.clear();
+    heldSlots.clear();
+  };
 
   const closePendingBitmaps = () => {
     for (const pending of pendingCrops.values()) pending.otherBitmap?.close();
@@ -354,6 +438,7 @@ function createAnalysisAttempt(
       finalizeTimer = null;
     }
     closePendingBitmaps();
+    releaseApproaches();
     frameWork.clear();
     restoreWorkerOptions();
   };
@@ -426,6 +511,8 @@ function createAnalysisAttempt(
       isMirrored: mirror,
       ...outputFields,
       frames: capturedFrames,
+      calibrationQuality: unanalyzedData.calibrationQuality,
+      approachFrames: capturedApproaches,
       keystrokes: unanalyzedData.keystrokes.map(({ timestamp, key, code }) => ({ timestamp, key, code })),
       labels: null,
     });
@@ -455,11 +542,16 @@ function createAnalysisAttempt(
     profiler.add('transfer.queueAndCopy', Math.max(0, roundTripMs - detectMs));
   };
 
-  const postDetect = (image: ImageBitmap, timestamp: number, region: string) => {
-    pendingFrames++;
+  /** pressMs は推論時間と推論枠を持つ P の時刻。接近量では timestamp (Q) と異なる。 */
+  const postDetect = (image: ImageBitmap, timestamp: number, region: string, pressMs = timestamp) => {
+    if (!heldSlots.has(pressMs)) {
+      heldSlots.add(pressMs);
+      pendingFrames++;
+    }
     const request: DetectRequest = { type: 'DETECT', image, timestamp, requestId: region };
+    inFlight.add(sentKey(timestamp, region));
     if (profiler.enabled) frameSentAt.set(sentKey(timestamp, region), performance.now());
-    const work = frameWork.get(timestamp);
+    const work = frameWork.get(pressMs);
     if (work) work.sentAt = performance.now();
     profiler.measure('transfer.postMessage', () => worker.postMessage(request, [image]));
   };
@@ -524,10 +616,178 @@ function createAnalysisAttempt(
     });
   };
 
-  // 推論キューが空いた。'wait' で止めていれば供給を再開する。
-  const releaseSlot = () => {
-    pendingFrames--;
-    frameSource?.resume();
+  /**
+   * P が片付いた。保持画像を手放し、枠を返して、'wait' で止めていれば再生を再開する。
+   * resume() は同期的に次のフレームを取るので、P の状態を片付けてから呼ぶ。
+   */
+  const finishPress = (pressMs: number, timed: boolean) => {
+    const work = pressWorks.get(pressMs);
+    pressWorks.delete(pressMs);
+    work?.keystrokeIndices.forEach(dropApproachUser);
+    settleFrame(pressMs, timed);
+    if (heldSlots.delete(pressMs)) {
+      pendingFrames--;
+      frameSource?.resume();
+    }
+  };
+
+  const recordApproaches = (pressMs: number, work: PressWork) => {
+    for (const [keystrokeIndex, approach] of work.approaches) {
+      if (!approach.inferred) continue;
+      const record = {
+        keystrokeIndex,
+        hands: approach.hands,
+        timestamp: approach.qMs + originOffsetMs,
+        pressTimestamp: pressMs + originOffsetMs,
+      };
+      session.recordApproach({
+        ...record,
+        pressHands: work.pressHands,
+        canvasWidth: canvas.width,
+        canvasHeight: canvas.height,
+        mirror,
+      });
+      if (onReplayCapture) capturedApproaches.push(record);
+    }
+  };
+
+  /** 次の接近量推論を送る。残っていなければ P を片付ける。 */
+  const runNextApproach = (pressMs: number) => {
+    const work = pressWorks.get(pressMs);
+    if (!work) return;
+    const job = work.queue.shift();
+    if (!job) {
+      recordApproaches(pressMs, work);
+      finishPress(pressMs, true);
+      return;
+    }
+
+    const { image, rect } = job;
+    const skip = (error: unknown) => {
+      profiler.count('approach.failed');
+      console.warn('[Analysis] Approach frame could not be prepared:', error);
+      runNextApproach(pressMs);
+    };
+    if (!image.bitmap) {
+      skip('the image is gone');
+      return;
+    }
+
+    image.cropsInFlight++;
+    // 全体を推論するときも複製を送る。postMessage の転送で元の画像が使えなくなるため。
+    const prepared = rect
+      ? createImageBitmap(image.bitmap, rect.x, rect.y, rect.width, rect.height)
+      : createImageBitmap(image.bitmap);
+    prepared.then(
+      (crop) => {
+        image.cropsInFlight--;
+        if (image.released) closeIfUnused(image);
+        // cancel / 失敗 / 完了のあとにできた画像は送らない。
+        if (pressWorks.get(pressMs) !== work) {
+          crop.close();
+          closeIfUnused(image);
+          return;
+        }
+        approachJobs.set(job.requestId, job);
+        postDetect(crop, image.qMs, job.requestId, pressMs);
+      },
+      (error) => {
+        image.cropsInFlight--;
+        closeIfUnused(image);
+        if (pressWorks.get(pressMs) === work) skip(error);
+      }
+    );
+  };
+
+  /** この打鍵に接近量推論を積む。同じ (Q, 領域) は 1 回にまとめる。 */
+  const planApproaches = (pressMs: number, work: PressWork) => {
+    const { mappedTips } = session.mapHandsToTips(work.pressHands, canvas.width, canvas.height, mirror);
+    const jobs = new Map<string, ApproachJob>();
+    for (const index of work.keystrokeIndices) {
+      const keystroke = unanalyzedData.keystrokes[index];
+      if (!keystroke) continue;
+      const candidates = approachCandidates(
+        layout,
+        keystroke.code,
+        mappedTips,
+        unanalyzedData.calibrationQuality?.rmsResidualU
+      );
+      // 記録時は定数を録り直しなしで調整できるよう、全打鍵の Q を両手とも推論する。
+      // 判定が接近量を見るのは曖昧な打鍵だけなので、結果は通常時と変わらない。
+      if (!candidates && !onReplayCapture) continue;
+      if (candidates) profiler.count('approach.needed');
+
+      const image = approachImageByKeystroke.get(index);
+      if (!image?.bitmap) {
+        profiler.count('approach.unavailable');
+        continue;
+      }
+      const fingers = onReplayCapture || !candidates
+        ? ['Left', 'Right']
+        : [candidates.expected, candidates.other];
+      const sides = new Set<HandSide>(fingers.map((f) => (f.startsWith('Left') ? 'Left' : 'Right')));
+      const regions: Pick<ApproachJob, 'region' | 'rect'>[] = cropActive
+        ? [...sides].map((side) => ({
+            region: side === 'Left' ? 'left' : 'right',
+            rect: cropRectForHand(side, mirror, canvas.width, canvas.height, EXPECTED_HAND_CROP.widthRatio),
+          }))
+        : [{ region: 'full' }];
+
+      work.approaches.set(index, { qMs: image.qMs, hands: [], inferred: false });
+      for (const { region, rect } of regions) {
+        const requestId = `${APPROACH_REQUEST_PREFIX}${pressMs}:${image.qMs}:${region}`;
+        const job = jobs.get(requestId) ??
+          { requestId, pMs: pressMs, image, region, rect, keystrokeIndices: [] };
+        job.keystrokeIndices.push(index);
+        jobs.set(requestId, job);
+      }
+    }
+    work.queue = [...jobs.values()];
+  };
+
+  /** P の手がそろった。記録してから、必要なら接近量を推論する。 */
+  const completePress = (hands: HandData[], pressMs: number) => {
+    recordFrame(hands, pressMs);
+    const work = pressWorks.get(pressMs);
+    if (!work) {
+      finishPress(pressMs, true);
+      return;
+    }
+    work.pressHands = hands;
+    planApproaches(pressMs, work);
+    runNextApproach(pressMs);
+  };
+
+  const handleApproachReply = (message: Extract<WorkerResponse, { type: 'DETECT_RESULT' | 'DETECT_ERROR' }>) => {
+    const job = approachJobs.get(message.requestId ?? '');
+    // 中断した解析の遅い応答。枠も動かさない。
+    if (!job) return;
+    approachJobs.delete(job.requestId);
+    const work = pressWorks.get(job.pMs);
+    const qMs = job.image.qMs;
+
+    if (message.type === 'DETECT_ERROR') {
+      profiler.count('approach.failed');
+      frameSentAt.delete(sentKey(qMs, job.requestId));
+      console.warn('[Analysis] Approach detection error:', message.error);
+    } else {
+      const { results, profile } = message;
+      if (profile) profiler.add('inference.detectForVideo', profile.detectMs);
+      profiler.count('approach.inferred');
+      const timing = frameWork.get(job.pMs);
+      if (timing) timing.inferenceMs += profile?.detectMs ?? performance.now() - timing.sentAt;
+      recordRoundTrip(qMs, job.requestId, profile?.detectMs ?? 0);
+
+      let hands = results.landmarks.length > 0 ? mapMediaPipeResults(results) : [];
+      if (job.rect) hands = uncropHands(hands, job.rect, canvas.width, canvas.height);
+      for (const index of job.keystrokeIndices) {
+        const approach = work?.approaches.get(index);
+        if (!approach) continue;
+        approach.hands.push(...hands);
+        approach.inferred = true;
+      }
+    }
+    runNextApproach(job.pMs);
   };
 
   const handleWorkerMessage = (event: MessageEvent<WorkerResponse>) => {
@@ -541,12 +801,28 @@ function createAnalysisAttempt(
 
     // 打ち切った試行は、残りの推論が返るのを数えるだけ。
     if (abandoned) {
-      if (event.data.type === 'DETECT_RESULT' || event.data.type === 'DETECT_ERROR') pendingFrames--;
+      if (event.data.type === 'DETECT_RESULT' || event.data.type === 'DETECT_ERROR') {
+        const { timestamp, requestId } = event.data;
+        if (typeof timestamp === 'number') inFlight.delete(sentKey(timestamp, requestId ?? REGION_FULL));
+      }
+      return;
+    }
+
+    if (event.data.type === 'DETECT_RESULT' || event.data.type === 'DETECT_ERROR') {
+      const { timestamp, requestId } = event.data;
+      if (typeof timestamp === 'number') inFlight.delete(sentKey(timestamp, requestId ?? REGION_FULL));
+    }
+
+    // 接近量の応答は時刻で引く前に分ける。Q の時刻は別の打鍵の P の時刻と一致しうる。
+    if (
+      (event.data.type === 'DETECT_RESULT' || event.data.type === 'DETECT_ERROR') &&
+      event.data.requestId?.startsWith(APPROACH_REQUEST_PREFIX)
+    ) {
+      handleApproachReply(event.data);
       return;
     }
 
     if (event.data.type === 'DETECT_RESULT') {
-      releaseSlot();
       const { results, timestamp, profile, requestId } = event.data;
       const region = requestId ?? REGION_FULL;
 
@@ -591,23 +867,19 @@ function createAnalysisAttempt(
         }
         pending.otherBitmap?.close();
         pendingCrops.delete(timestamp);
-        recordFrame(hands, timestamp);
-        settleFrame(timestamp, true);
+        completePress(hands, timestamp);
         return;
       }
 
       if (pending && region === REGION_OTHER) {
-        recordFrame([...(pending.expectedHands ?? []), ...hands], timestamp);
         pendingCrops.delete(timestamp);
-        settleFrame(timestamp, true);
+        completePress([...(pending.expectedHands ?? []), ...hands], timestamp);
         return;
       }
 
       pendingCrops.delete(timestamp);
-      recordFrame(hands, timestamp);
-      settleFrame(timestamp, true);
+      completePress(hands, timestamp);
     } else if (event.data.type === 'DETECT_ERROR') {
-      releaseSlot();
       profiler.count('frames.workerErrors');
       const { timestamp, requestId } = event.data;
       if (typeof timestamp === 'number') {
@@ -617,7 +889,7 @@ function createAnalysisAttempt(
           pending.otherBitmap?.close();
           pendingCrops.delete(timestamp);
         }
-        settleFrame(timestamp, false);
+        finishPress(timestamp, false);
       }
       console.error('[Analysis] Worker detection frame error:', event.data.error);
     } else if (event.data.type === 'SET_OPTIONS_RESULT' && event.data.requestId === optionsRequestId) {
@@ -657,21 +929,69 @@ function createAnalysisAttempt(
   const sourceCallbacks = {
     decideFrame: (timestampMs: number): FrameDecision => {
       const sessionMs = timestampMs + originOffsetMs;
-      if (!frameTargets.wants(sessionMs)) return 'skip';
-      if (pendingFrames >= MAX_PENDING_FRAMES) return 'wait';
-      // capture を返した時点で確定させる。onFrame (createImageBitmap 後) まで待つと、
-      // その間に次のフレームが来て同じ目標を二重に取ってしまう。
-      const capturedBefore = frameTargets.stats().captured;
-      const keystrokeIndices = frameTargets.markCaptured(sessionMs);
-      frameWork.set(timestampMs, {
-        keystrokeIndices,
-        targets: frameTargets.stats().captured - capturedBefore,
-        inferenceMs: 0,
-        sentAt: performance.now(),
-      });
-      return { action: 'capture', regions: regionsFor(timestampMs, keystrokeIndices) };
+      const wantsPress = frameTargets.wants(sessionMs);
+      const wantsApproach = approachTargets.wants(sessionMs);
+      // 枠が要るのは P だけ。待つときはどちらの selector も消費しない。
+      if (wantsPress && pendingFrames >= MAX_PENDING_FRAMES) return 'wait';
+
+      // このフレーム以前の打鍵はこれが P になるので、前のフレームがない。
+      const approachIndices = wantsApproach
+        ? approachTargets
+            .markCaptured(sessionMs)
+            .filter((i) => unanalyzedData.keystrokes[i].timestamp > sessionMs)
+        : [];
+
+      const regions: CaptureRegion[] = [];
+      if (wantsPress) {
+        // capture を返した時点で確定させる。onFrame (createImageBitmap 後) まで待つと、
+        // その間に次のフレームが来て同じ目標を二重に取ってしまう。
+        const capturedBefore = frameTargets.stats().captured;
+        const keystrokeIndices = frameTargets.markCaptured(sessionMs);
+        keystrokeIndices.forEach((i) => pressAssigned.add(i));
+        frameWork.set(timestampMs, {
+          keystrokeIndices,
+          targets: frameTargets.stats().captured - capturedBefore,
+          inferenceMs: 0,
+          sentAt: performance.now(),
+        });
+        pressWorks.set(timestampMs, {
+          keystrokeIndices,
+          pressHands: [],
+          queue: [],
+          approaches: new Map(),
+        });
+        regions.push(...regionsFor(timestampMs, keystrokeIndices));
+      }
+
+      if (approachIndices.length > 0) {
+        const image: ApproachImage = {
+          qMs: timestampMs,
+          bitmap: null,
+          users: new Set(approachIndices),
+          cropsInFlight: 0,
+          released: false,
+        };
+        approachImages.set(timestampMs, image);
+        approachIndices.forEach((i) => approachImageByKeystroke.set(i, image));
+        // 補助の画像なので、取得できなければ接近量なしで続ける (approach.unavailable)。
+        regions.push({ id: REGION_APPROACH, optional: true });
+      }
+
+      // P が諦められた打鍵 (maxLagMs 超過) のぶんは手放す。
+      for (const index of approachImageByKeystroke.keys()) {
+        const late = sessionMs - unanalyzedData.keystrokes[index].timestamp;
+        if (!pressAssigned.has(index) && late > APPROACH_TARGET_OPTIONS.maxLagMs) dropApproachUser(index);
+      }
+
+      return regions.length > 0 ? { action: 'capture', regions } : 'skip';
     },
     onFrame: (image: ImageBitmap, timestamp: number, regionId: string) => {
+      if (regionId === REGION_APPROACH) {
+        const kept = approachImages.get(timestamp);
+        if (kept && !kept.released && kept.users.size > 0) kept.bitmap = image;
+        else image.close();
+        return;
+      }
       if (regionId === REGION_OTHER) {
         // フォールバック用。期待する手の結果が出るまで手元に置く。
         const pending = pendingCrops.get(timestamp);
@@ -704,7 +1024,7 @@ function createAnalysisAttempt(
     console.warn('[Analysis] Could not read a keystroke still:', error);
     profiler.count('stills.decodeErrors');
     pendingCrops.delete(timestampMs);
-    settleFrame(timestampMs, false);
+    finishPress(timestampMs, false);
     unreadableStills.add(timestampMs);
     if (chooseFrameSource(unanalyzedData.keystrokes, stills, unreadableStills) === 'video') {
       onStillsUnreadable(attempt);
@@ -808,8 +1128,11 @@ function createAnalysisAttempt(
       frameSource?.cancel();
       frameSource = null;
       closePendingBitmaps();
+      // 切り出し中の接近量は送らない。
+      releaseApproaches();
     },
-    pendingFrames: () => pendingFrames,
+    // 打ち切ったあとに返ってくるのは、送り済みの推論だけ。
+    pendingFrames: () => inFlight.size,
     cancel: () => {
       cancelled = true;
       cleanup();

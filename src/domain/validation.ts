@@ -77,5 +77,37 @@ export function createValidator(subject: string) {
     return list;
   }
 
-  return { fail, object, array, num, str, bool, numbers, homography, layout, keystrokes };
+  function hands(value: unknown, field: string): void {
+    array(value, field).forEach((rawHand, h) => {
+      const name = `${field}[${h}]`;
+      const hand = object(rawHand, name);
+      if (hand.handedness !== 'Left' && hand.handedness !== 'Right') {
+        fail(`${name}.handedness`, '"Left" or "Right"');
+      }
+      array(hand.landmarks, `${name}.landmarks`).forEach((point, p) => {
+        numbers(point, ['x', 'y', 'z'], `${name}.landmarks[${p}]`);
+      });
+    });
+  }
+
+  function calibrationQuality(value: unknown): void {
+    const quality = object(value, 'calibrationQuality');
+    if (quality.version !== 1) fail('calibrationQuality.version', '1');
+    numbers(quality, ['thresholdU', 'maxResidualU', 'rmsResidualU'], 'calibrationQuality');
+    bool(quality.passed, 'calibrationQuality.passed');
+    bool(quality.manuallyAdjusted, 'calibrationQuality.manuallyAdjusted');
+    array(quality.anchors, 'calibrationQuality.anchors').forEach((raw, i) => {
+      const field = `calibrationQuality.anchors[${i}]`;
+      const anchor = object(raw, field);
+      str(anchor.key, `${field}.key`);
+      str(anchor.finger, `${field}.finger`);
+      if (anchor.hand !== 'Left' && anchor.hand !== 'Right') fail(`${field}.hand`, '"Left" or "Right"');
+      numbers(anchor, ['residualU', 'spreadU', 'sampleCount'], field);
+    });
+  }
+
+  return {
+    fail, object, array, num, str, bool, numbers, homography, layout, keystrokes, hands,
+    calibrationQuality,
+  };
 }

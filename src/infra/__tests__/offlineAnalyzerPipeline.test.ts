@@ -125,7 +125,7 @@ async function reply(ok = true, request = worker.switches.filter((m) => m.runnin
 /** Presents a frame the way the real source does: decide, then one bitmap per region. */
 function present(timestamp: number) {
   const decision = source.decideFrame(timestamp);
-  if (typeof decision === 'string') return { decision, regions: [], bitmaps: [] };
+  if (typeof decision === 'string') return { decision, regions: [] as string[], bitmaps: [] };
   const bitmaps = decision.regions.map(() => bitmap());
   decision.regions.forEach((region, i) => source.onFrame(bitmaps[i], timestamp, region.id));
   return { decision: decision.action, regions: decision.regions.map((r) => r.id), bitmaps };
@@ -134,6 +134,8 @@ function present(timestamp: number) {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('window', globalThis);
+  // 接近量の切り出し・複製。
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => bitmap()));
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'info').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -420,13 +422,23 @@ describe('video origin offset', () => {
     const onReplayCapture = vi.fn<(fixture: ReplayFixture) => void>();
     const { onComplete } = start([['KeyA', 200]], onReplayCapture, offset);
     await reply();
-    const captured = [100, 150, 200, 250].filter((t) => present(t).decision === 'capture');
-    expect(captured).toEqual([videoMs]);
+    const frames = [100, 150, 200, 250].map((t) => ({ t, regions: present(t).regions }));
+    // 打鍵の 100ms 前以降で最初のフレームは、接近量用に画像だけ保持する。
+    const pressed = frames.filter((f) => f.regions.some((r) => r !== 'approach'));
+    expect(pressed.map((f) => f.t)).toEqual([videoMs]);
+    const approached = frames.filter((f) => f.regions.includes('approach'));
+    expect(approached.map((f) => f.t + offset)).toEqual([Math.max(100, 100 + offset)]);
     // The worker keeps raw video time; the crop fallback still matches on it.
     expect(worker.detects[0]).toMatchObject({ timestamp: videoMs });
     worker.emit(result('expected', videoMs, 100));
     expect(worker.detects[1]).toMatchObject({ requestId: 'other', timestamp: videoMs });
     worker.emit(result('other', videoMs, 1100, KEY_A, 8));
+    // 記録時は Q を左右とも推論する。
+    for (let i = 0; i < 2; i++) {
+      await vi.advanceTimersByTimeAsync(0);
+      const approach = worker.detects[worker.detects.length - 1];
+      worker.emit({ ...result('full', approach.timestamp), requestId: approach.requestId });
+    }
     source.onEnded();
 
     const data = onComplete.mock.calls[0][0];
@@ -446,6 +458,10 @@ describe('video origin offset', () => {
     worker.emit(result('full', 200 - offset, 100, KEY_A));
     present(260 - offset);
     worker.emit(result('full', 260 - offset, 1100, KEY_A, 8));
+    // 記録時は全打鍵の Q も推論する。
+    await vi.advanceTimersByTimeAsync(0);
+    const approach = worker.detects[worker.detects.length - 1];
+    worker.emit({ ...result('full', approach.timestamp), requestId: approach.requestId });
     source.onEnded();
 
     const data = onComplete.mock.calls[0][0];
@@ -571,6 +587,305 @@ describe('progress', () => {
     worker.emit(profiled(result('expected', 900, 100, KEY_A), 500));
     // Nothing left: only playback remains.
     expect(estimates().at(-1)).toBe(1000);
+  });
+});
+
+describe('approach (ambiguous keystrokes)', () => {
+  /** KeyA (LeftPinky) の芯は (2.25, 2.5)U。期待指と左手の薬指が同じ距離になる 2 点。 */
+  const PINKY = { x: 205, y: 250 };
+  const RING = { x: 245, y: 250 };
+
+  interface Tip { wristX: number; tips: Record<number, { x: number; y: number }> }
+
+  /** 領域 1 つぶんの応答。hands の指定がない点は遠くに置く。 */
+  function reply2(requestId: string, timestamp: number, hands: Tip[]) {
+    const region = requestId.startsWith('approach:') ? requestId.split(':')[3] : requestId;
+    const crop = region === 'full' ? CROPS.full
+      : region === 'left' || region === 'expected' ? CROPS.expected : CROPS.other;
+    const normalize = (p: { x: number; y: number }) => ({
+      x: (WIDTH - p.x - crop.x) / crop.width,
+      y: p.y / HEIGHT,
+      z: 0,
+    });
+    const landmarks = hands.map(({ wristX, tips }) => {
+      const points = Array.from({ length: 21 }, () => normalize(AWAY));
+      points[0] = normalize({ x: wristX, y: 600 });
+      for (const [index, tip] of Object.entries(tips)) points[Number(index)] = normalize(tip);
+      return points;
+    });
+    return { type: 'DETECT_RESULT', timestamp, requestId, results: { landmarks, handednesses: [] } };
+  }
+  const ambiguous: Tip = { wristX: 100, tips: { 20: PINKY, 16: RING } };
+  /** 打鍵前は小指だけが上 (キーから 0.8U) にある: 小指が近づいて打った。 */
+  const pinkyAbove: Tip = { wristX: 100, tips: { 20: { x: 205, y: 170 }, 16: RING } };
+  const clear: Tip = { wristX: 100, tips: { 20: KEY_A } };
+
+  const lastRequest = () => worker.detects[worker.detects.length - 1];
+  const answer = (hands: Tip[]) => {
+    const { requestId, timestamp } = lastRequest();
+    worker.emit(reply2(requestId!, timestamp, hands));
+  };
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+  /** P の 2 領域 (期待する手は曖昧、逆の手は空) に答える。 */
+  const answerPress = async (pMs: number) => {
+    worker.emit(reply2('expected', pMs, [ambiguous]));
+    worker.emit(reply2('other', pMs, []));
+    await flush();
+  };
+
+  it('makes no extra inference for a clear keystroke and closes the kept image', async () => {
+    const { onComplete } = start([['KeyA', 200]]);
+    await reply();
+    const before = present(100);
+    expect(before.regions).toEqual(['approach']);
+    present(200);
+    worker.emit(reply2('expected', 200, [clear]));
+    expect(worker.detects).toHaveLength(1);
+    expect(before.bitmaps[0].close).toHaveBeenCalledOnce();
+    source.onEnded();
+    expect(onComplete.mock.calls[0][0].keystrokes[0]).toMatchObject({ isCorrectFinger: true });
+  });
+
+  it('infers only the needed side and decides by the approach', async () => {
+    const { onComplete } = start([['KeyA', 200]]);
+    await reply();
+    const before = present(100);
+    present(200);
+    await answerPress(200);
+    expect(lastRequest()).toMatchObject({ requestId: 'approach:200:100:left', timestamp: 100 });
+    answer([pinkyAbove]);
+    expect(worker.detects).toHaveLength(3);
+    expect(before.bitmaps[0].close).toHaveBeenCalledOnce();
+    source.onEnded();
+    expect(onComplete.mock.calls[0][0].keystrokes[0]).toMatchObject({
+      predictedFinger: 'LeftPinky',
+      isCorrectFinger: true,
+    });
+    expect(onComplete.mock.calls[0][0].frames).toHaveLength(1);
+  });
+
+  it('stays unknown without a previous frame', async () => {
+    const { onComplete } = start([['KeyA', 200]]);
+    await reply();
+    present(200);
+    await answerPress(200);
+    expect(worker.detects).toHaveLength(2);
+    source.onEnded();
+    expect(onComplete.mock.calls[0][0].keystrokes[0]).toMatchObject({ undeterminedReason: 'ambiguous' });
+    expect(onComplete.mock.calls[0][0].keystrokes[0]).not.toHaveProperty('isCorrectFinger');
+  });
+
+  it.each(['expected', 'full'])('gives each keystroke of one press frame its own Q (%s)', async (mode) => {
+    const record = vi.spyOn(TypingSession.prototype, 'recordApproach');
+    start([['KeyA', 200], ['KeyA', 260]]);
+    await reply(mode === 'expected');
+    present(110);
+    present(170);
+    present(270);
+    if (mode === 'expected') await answerPress(270);
+    else {
+      worker.emit(reply2('full', 270, [ambiguous]));
+      await flush();
+    }
+    const region = mode === 'expected' ? 'left' : 'full';
+    expect(lastRequest()).toMatchObject({ requestId: `approach:270:110:${region}`, timestamp: 110 });
+    answer([pinkyAbove]);
+    await flush();
+    expect(lastRequest()).toMatchObject({ requestId: `approach:270:170:${region}`, timestamp: 170 });
+    expect(record).not.toHaveBeenCalled();
+    answer([ambiguous]);
+    expect(record.mock.calls.map(([r]) => [r.keystrokeIndex, r.timestamp])).toEqual([[0, 110], [1, 170]]);
+  });
+
+  it('keeps other work intact when Q has the time of another press frame', async () => {
+    const { onComplete } = start([['KeyA', 100], ['KeyA', 200]]);
+    await reply();
+    present(100);
+    present(200);
+    // 2 打鍵目の Q は 1 打鍵目の P と同じ時刻。
+    await answerPress(200);
+    expect(lastRequest()).toMatchObject({ requestId: 'approach:200:100:left', timestamp: 100 });
+    answer([pinkyAbove]);
+    worker.emit(reply2('expected', 100, [clear]));
+    source.onEnded();
+    expect(onComplete.mock.calls[0][0].frames.map((f) => f.timestamp)).toEqual([200, 100]);
+    expect(onComplete.mock.calls[0][0].keystrokes.map((k) => k.isCorrectFinger)).toEqual([true, true]);
+  });
+
+  it('never exceeds the pending limit and resumes once per press frame', async () => {
+    start([['KeyA', 200], ['KeyA', 500], ['KeyA', 800]]);
+    await reply();
+    let answered = 0;
+    let decision: string | undefined;
+    // 再開のたびに同期的に次のフレームを取る。
+    controls.resume.mockImplementation(() => {
+      decision = present(800).decision;
+    });
+    present(100);
+    present(200);
+    present(400);
+    present(500);
+    expect(present(800).decision).toBe('wait');
+    const outstanding = () => worker.detects.length - answered;
+    const respond = async (requestId: string, timestamp: number, hands: Tip[]) => {
+      answered++;
+      worker.emit(reply2(requestId, timestamp, hands));
+      await flush();
+      expect(outstanding()).toBeLessThanOrEqual(2);
+    };
+    await respond('expected', 200, [ambiguous]);
+    await respond('other', 200, []);
+    expect(controls.resume).not.toHaveBeenCalled();
+    await respond('approach:200:100:left', 100, [pinkyAbove]);
+    expect(controls.resume).toHaveBeenCalledOnce();
+    expect(decision).toBe('capture');
+    controls.resume.mockReset();
+  });
+
+  /** F (LeftIndex の芯 (5.25, 2.5) 付近) と J の両手にまたがる曖昧な打鍵。 */
+  const acrossHands = async () => {
+    const record = vi.spyOn(TypingSession.prototype, 'recordApproach');
+    const run = start([['KeyG', 200]]);
+    await reply();
+    const before = present(100);
+    present(200);
+    const key = layout.keys.find((k) => k.label === 'G')!;
+    const centre = { x: (key.x + 0.5) * 100, y: (key.y + 0.5) * 100 };
+    worker.emit(reply2('expected', 200, [{ wristX: 300, tips: { 8: { x: centre.x - 70, y: centre.y } } }]));
+    worker.emit(reply2('other', 200, [{ wristX: 900, tips: { 8: { x: centre.x + 70, y: centre.y } } }]));
+    await flush();
+    return { ...run, record, before };
+  };
+
+  it.each([false, true])('records once after both sides (first side fails: %s)', async (fails) => {
+    const { record, before, onComplete } = await acrossHands();
+    expect(lastRequest().requestId).toBe('approach:200:100:left');
+    if (fails) {
+      worker.emit({ type: 'DETECT_ERROR', error: 'boom', requestId: 'approach:200:100:left', timestamp: 100 });
+    } else {
+      answer([{ wristX: 300, tips: {} }]);
+    }
+    await flush();
+    expect(lastRequest().requestId).toBe('approach:200:100:right');
+    expect(record).not.toHaveBeenCalled();
+    answer([{ wristX: 900, tips: {} }]);
+    expect(record).toHaveBeenCalledOnce();
+    expect(record.mock.calls[0][0].hands).toHaveLength(fails ? 1 : 2);
+    expect(before.bitmaps[0].close).toHaveBeenCalledOnce();
+    expect(controls.resume).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+    source.onEnded();
+    expect(onComplete).toHaveBeenCalledOnce();
+  });
+
+  it('ignores a late reply of an interrupted analysis', async () => {
+    start([['KeyA', 100], ['KeyA', 400], ['KeyA', 700]]);
+    await reply();
+    present(100);
+    present(400);
+    worker.emit(reply2('approach:1:0:left', 0, [clear]));
+    worker.emit({ type: 'DETECT_ERROR', error: 'boom', requestId: 'approach:1:0:left', timestamp: 0 });
+    expect(source.decideFrame(700)).toBe('wait');
+    expect(controls.resume).not.toHaveBeenCalled();
+  });
+
+  it('keeps a shared Q image until the last press frame that uses it', async () => {
+    start([['KeyA', 190], ['KeyA', 200]]);
+    await reply();
+    const before = present(100);
+    expect(before.regions).toEqual(['approach']);
+    present(195);
+    present(205);
+    worker.emit(reply2('expected', 195, [clear]));
+    expect(before.bitmaps[0].close).not.toHaveBeenCalled();
+    worker.emit(reply2('expected', 205, [clear]));
+    expect(before.bitmaps[0].close).toHaveBeenCalledOnce();
+  });
+
+  it('closes a Q image that arrives after nobody needs it', async () => {
+    start([['KeyA', 200]]);
+    await reply();
+    const decision = source.decideFrame(100);
+    expect(typeof decision).not.toBe('string');
+    present(200);
+    worker.emit(reply2('expected', 200, [clear]));
+    const late = bitmap();
+    source.onFrame(late, 100, 'approach');
+    expect(late.close).toHaveBeenCalledOnce();
+  });
+
+  it('takes no Q image from the frame that is also the press frame', async () => {
+    start([['KeyA', 200]]);
+    await reply();
+    expect(present(210).regions).toEqual(['expected', 'other']);
+  });
+
+  /** 接近量の切り出しを保留する。 */
+  const deferCrop = async () => {
+    let finish!: (image: ImageBitmap) => void;
+    vi.mocked(createImageBitmap).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const run = start([['KeyA', 200]]);
+    await reply();
+    const before = present(100);
+    present(200);
+    await answerPress(200);
+    const crop = bitmap();
+    return { ...run, before, crop, finish: async () => { finish(crop); await flush(); } };
+  };
+
+  it('finalizes only after a pending crop has been inferred', async () => {
+    const { onComplete, before, finish } = await deferCrop();
+    source.onEnded();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(before.bitmaps[0].close).not.toHaveBeenCalled();
+    await finish();
+    answer([pinkyAbove]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(onComplete.mock.calls[0][0].keystrokes[0]).toMatchObject({ isCorrectFinger: true });
+  });
+
+  it('sends nothing and leaks no image when cancelled during a crop', async () => {
+    const { run, before, crop, finish } = await deferCrop();
+    run.cancel();
+    expect(before.bitmaps[0].close).not.toHaveBeenCalled();
+    await finish();
+    expect(worker.detects).toHaveLength(2);
+    expect(crop.close).toHaveBeenCalledOnce();
+    expect(before.bitmaps[0].close).toHaveBeenCalledOnce();
+  });
+
+  it('goes on without the approach when the crop fails', async () => {
+    vi.mocked(createImageBitmap).mockRejectedValueOnce(new Error('no memory'));
+    const { onComplete } = start([['KeyA', 200]]);
+    await reply();
+    present(100);
+    present(200);
+    await answerPress(200);
+    expect(onError).not.toHaveBeenCalled();
+    expect(controls.resume).toHaveBeenCalledOnce();
+    source.onEnded();
+    expect(onComplete.mock.calls[0][0].keystrokes[0]).toMatchObject({ undeterminedReason: 'ambiguous' });
+  });
+
+  it.each([0, -50, 50])('replays an approach decision to the same result (offset %d)', async (offset) => {
+    const onReplayCapture = vi.fn<(fixture: ReplayFixture) => void>();
+    const { onComplete } = start([['KeyA', 200]], onReplayCapture, offset);
+    await reply();
+    present(100 - offset);
+    present(200 - offset);
+    await answerPress(200 - offset);
+    // 記録時は左右とも推論する。
+    answer([pinkyAbove]);
+    await flush();
+    answer([]);
+    source.onEnded();
+
+    const data = onComplete.mock.calls[0][0];
+    expect(data.keystrokes[0]).toMatchObject({ isCorrectFinger: true });
+    const fixture = parseReplayFixture(JSON.parse(JSON.stringify(onReplayCapture.mock.calls[0][0])));
+    expect(fixture.approachFrames).toMatchObject([{ keystrokeIndex: 0, timestamp: 100, pressTimestamp: 200 }]);
+    expect(replaySession(fixture).keystrokes).toEqual(data.keystrokes);
   });
 });
 

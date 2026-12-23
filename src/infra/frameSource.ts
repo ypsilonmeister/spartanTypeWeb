@@ -8,6 +8,8 @@ import type { CropRect } from '../domain/frameCrop';
 export interface CaptureRegion {
   id: string;
   rect?: CropRect;
+  /** 補助の画像。取得に失敗してもこの領域を飛ばすだけで、エラーにしない。 */
+  optional?: boolean;
 }
 
 /**
