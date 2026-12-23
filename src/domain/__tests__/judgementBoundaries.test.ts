@@ -11,12 +11,19 @@ const layout = parseKLE(US_60_STANDARD_DATA);
 const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 describe('analyzeKeystrokeAgainstTips boundaries', () => {
-  const at = (dx: number) =>
-    analyzeKeystrokeAgainstTips(layout, 'KeyA', { LeftPinky: { x: A.x + dx, y: A.y } })!;
+  const at = (dx: number, residualU?: number) =>
+    analyzeKeystrokeAgainstTips(layout, 'KeyA', { LeftPinky: { x: A.x + dx, y: A.y } }, { residualU })!;
 
-  it('judges exactly 1.5U and not just above', () => {
-    expect(at(1.5)).toMatchObject({ distanceU: 1.5, isCorrectFinger: true });
-    expect(at(1.5001).isCorrectFinger).toBeUndefined();
+  it('caps the reach at 1.5U however large the residual is', () => {
+    expect(at(1.5, 0.5)).toMatchObject({ distanceU: 1.5, isCorrectFinger: true });
+    expect(at(1.5001, 5).isCorrectFinger).toBeUndefined();
+  });
+
+  it('shortens the reach for an unmeasured residual (0.15U)', () => {
+    const reach = 0.5 + 2 * Math.hypot(0.3, 0.15);
+    expect(at(reach - 1e-6).isCorrectFinger).toBe(true);
+    expect(at(reach + 1e-6)).toMatchObject({ undeterminedReason: 'out-of-reach' });
+    expect(at(reach + 1e-6).confidence).toBeUndefined();
   });
 
   it('gives equidistant fingers to the first in insertion order', () => {
@@ -33,6 +40,7 @@ describe('analyzeKeystrokeAgainstTips boundaries', () => {
       predictedFinger: 'Unknown',
       expectedFinger: ['LeftThumb', 'RightThumb'],
       distanceU: Infinity,
+      undeterminedReason: 'out-of-reach',
     });
   });
 });

@@ -44,23 +44,6 @@ export async function isPendingSession(file: Blob): Promise<boolean> {
   return new TextDecoder().decode(magic) === MAGIC;
 }
 
-function calibrationQuality(value: unknown): void {
-  const { fail, object, array, str, bool, numbers } = validator;
-  const quality = object(value, 'calibrationQuality');
-  if (quality.version !== 1) fail('calibrationQuality.version', '1');
-  numbers(quality, ['thresholdU', 'maxResidualU', 'rmsResidualU'], 'calibrationQuality');
-  bool(quality.passed, 'calibrationQuality.passed');
-  bool(quality.manuallyAdjusted, 'calibrationQuality.manuallyAdjusted');
-  array(quality.anchors, 'calibrationQuality.anchors').forEach((raw, i) => {
-    const field = `calibrationQuality.anchors[${i}]`;
-    const anchor = object(raw, field);
-    str(anchor.key, `${field}.key`);
-    str(anchor.finger, `${field}.finger`);
-    if (anchor.hand !== 'Left' && anchor.hand !== 'Right') fail(`${field}.hand`, '"Left" or "Right"');
-    numbers(anchor, ['residualU', 'spreadU', 'sampleCount'], field);
-  });
-}
-
 export async function decodePendingSession(file: Blob): Promise<PendingSession> {
   const { fail, object, num, str, bool, numbers } = validator;
   if (!(await isPendingSession(file))) fail('magic', MAGIC);
@@ -97,7 +80,7 @@ export async function decodePendingSession(file: Blob): Promise<PendingSession> 
     if (width <= 0 || height <= 0) fail('calibrationCameraSize', 'positive');
   }
   if (isMirrored !== undefined) bool(isMirrored, 'isMirrored');
-  if (header.calibrationQuality !== undefined) calibrationQuality(header.calibrationQuality);
+  if (header.calibrationQuality !== undefined) validator.calibrationQuality(header.calibrationQuality);
 
   const { videoMimeType, layout, ...metadata } = header;
   delete metadata.version;

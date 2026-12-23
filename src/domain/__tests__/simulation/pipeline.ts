@@ -25,7 +25,12 @@ export interface AnalyzedStroke {
   result: KeystrokeLog;
 }
 
-export function runThroughPipeline(sim: SimulatedSession): AnalyzedStroke[] {
+export interface PipelineOptions {
+  /** 打鍵の 100ms 前以降で最初のフレームを接近量に使う。 */
+  approach?: boolean;
+}
+
+export function runThroughPipeline(sim: SimulatedSession, options: PipelineOptions = {}): AnalyzedStroke[] {
   const session = new TypingSession(sim.layout, sim.homography, sim.cameraSize);
   session.startSession();
   for (const frame of sim.frames) {
@@ -33,6 +38,23 @@ export function runThroughPipeline(sim: SimulatedSession): AnalyzedStroke[] {
   }
   for (const ks of sim.keystrokes) {
     session.recordKeystroke(ks.key, ks.code, ks.timestamp);
+  }
+  if (options.approach) {
+    sim.keystrokes.forEach((ks, keystrokeIndex) => {
+      const press = nearestFrame(sim, ks.timestamp);
+      const before = sim.frames.find((f) => f.timestamp >= ks.timestamp - 100);
+      if (!before || before.timestamp >= press.timestamp) return;
+      session.recordApproach({
+        keystrokeIndex,
+        hands: before.hands,
+        timestamp: before.timestamp,
+        pressHands: press.hands,
+        pressTimestamp: press.timestamp,
+        canvasWidth: sim.cameraSize.width,
+        canvasHeight: sim.cameraSize.height,
+        mirror: sim.mirror,
+      });
+    });
   }
   session.stopSession();
   const exported = JSON.parse(session.exportSession()) as SessionData;
@@ -112,7 +134,7 @@ export interface DetectionMetrics {
   sensitivity: number;
   /** 正しい指の打鍵のうち isCorrectFinger === false と誤って落とされた割合。 */
   falseRejectRate: number;
-  /** isCorrectFinger が付かなかった (最近傍指 > 1.5U 等) 打鍵の割合 (全打鍵比)。 */
+  /** isCorrectFinger が付かなかった (指が reach の外・確信度不足など) 打鍵の割合 (全打鍵比)。 */
   undeterminedRate: number;
   /** 間違った指の打鍵で predictedFinger が実際に使った指と一致した割合。 */
   wrongFingerAttribution: number;

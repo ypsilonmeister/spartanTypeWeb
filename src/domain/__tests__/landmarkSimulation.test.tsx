@@ -78,7 +78,8 @@ const SCRIPT_OPTS = { length: 800, overreachRate: 0.2, pinkyAvoidanceRate: 0.2 }
 function runVariant(variant: SimVariant, seed: number) {
   const script = buildScript({ seed, ...SCRIPT_OPTS });
   const sim = simulateSession(layout, script, variant, { seed: seed + 1 });
-  const analyzed = runThroughPipeline(sim);
+  // オフライン解析と同じく接近量あり。接近量なし (リアルタイム経路) は別の表で測る。
+  const analyzed = runThroughPipeline(sim, { approach: true });
   return { sim, analyzed, metrics: computeMetrics(analyzed) };
 }
 
@@ -158,6 +159,23 @@ describe('landmark simulation through fingerAnalysis: sensitivity / false reject
       expect(Number.isNaN(metrics.falseRejectRate)).toBe(false);
     });
   }
+
+  it('without approach (realtime path): measured, only false rejects are gated', () => {
+    const table = VARIANTS.map((variant) => {
+      const script = buildScript({ seed: 2026, ...SCRIPT_OPTS });
+      const sim = simulateSession(layout, script, variant, { seed: 2027 });
+      const m = computeMetrics(runThroughPipeline(sim));
+      expect(m.falseRejectRate, variant.name).toBeLessThanOrEqual(LIMITS[variant.name].maxFalseReject);
+      return {
+        variant: variant.name,
+        sensitivity: pct(m.sensitivity),
+        'false reject': pct(m.falseRejectRate),
+        undetermined: pct(m.undeterminedRate),
+      };
+    });
+    console.log('\n[landmark-simulation] without approach, seed=2026');
+    console.table(table);
+  });
 
   it('prints the measurement table', () => {
     const table = rows.map(({ name, m }) => ({

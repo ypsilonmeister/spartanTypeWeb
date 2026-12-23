@@ -29,6 +29,27 @@
 `TypingSession.processFrame` (`assignHandSidesByCameraX` → `landmarkToScreen` → `applyCalibrationHomography`) を通り、続いて `recordKeystroke` / `exportSession` (`findNearestFrame` → `analyzeKeystrokeAgainstTips`) を通る。
 癖ラベリングは、`exportSession` が出した打鍵ログを本番の `HabitAnalyzer` コンポーネントに渡し、`react-dom/server` の `renderToStaticMarkup` で描画して、出たラベル名と回数を読み取る。
 
+## 確信度つき判定 (#28) 後の測定
+
+seed=2026、1 バリアント 800 打鍵。下の「測定結果」以降の節は**変更前**の値として残す。
+接近量ありはオフライン解析、なしはリアルタイム経路と、打鍵前フレームが取れない場合に当たる。
+unknown は感度の分母に含むため、接近量なしは感度が下がる。
+
+| バリアント | 感度 (あり) | 誤検出 (あり) | unknown (あり) | 感度 (なし) | 誤検出 (なし) | unknown (なし) |
+|---|---|---|---|---|---|---|
+| baseline | 99.4% | 0.2% | 0.5% | 95.3% | 0.2% | 2.0% |
+| rotated-offset-keystone | 99.4% | 0.2% | 0.6% | 95.3% | 0.2% | 2.0% |
+| small-hand (0.8) | 99.4% | 0.4% | 0.9% | 93.7% | 0.4% | 2.4% |
+| large-hand (1.25) | 100.0% | 0.0% | 0.0% | 97.2% | 0.0% | 1.1% |
+| noisy-combined | 96.5% | 0.6% | 3.8% | 86.1% | 0.4% | 6.8% |
+| camera-bumped (+35px,+20px) | 68.4% | 8.3% | 17.6% | 57.0% | 5.6% | 21.0% |
+| stress: finger crowding ※ | 98.7% | 0.2% | 0.8% | - | - | - |
+| stress: sloppy strike ※ | 84.8% | 2.3% | 8.3% | - | - | - |
+| stress: camera-bumped (+70px) ※ | 57.6% | 54.8% | 16.3% | - | - | - |
+
+生成器は打鍵以外のフレームをすべて休止姿勢にするので、接近量に有利である。検出の揺れ、
+カメラ遅延、遮蔽、視差は含まず、実際の精度は示さない。
+
 ## 測定結果 (us-standard、seed=2026、1 バリアント 800 打鍵: 正 484 / 誤 316)
 
 - 感度: 間違った指の打鍵のうち、`isCorrectFinger === false` と判定された割合。

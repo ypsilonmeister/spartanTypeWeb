@@ -12,7 +12,7 @@
 import type { KeyboardLayout } from '../types/kle';
 import type { Point } from '../types/geometry';
 import type { HandSide } from '../types/session';
-import { analyzeKeystrokeAgainstTips, findTargetKey, getExpectedFinger } from './fingerAnalysis';
+import { distanceToKey, findTargetKey, getExpectedFinger } from './fingerAnalysis';
 
 /** 画像内の矩形 (ピクセル、左上原点)。 */
 export interface CropRect {
@@ -122,6 +122,9 @@ export const DEFAULT_OTHER_HAND_FALLBACK: OtherHandFallbackOptions = {
  * いるだけで正解になっていた (Issue #21)。片手しか見ていない結果で「不正解」や
  * 「判定不能」を確定させないのは、もう片方の手のほうがキーに近い可能性が残るため。
  *
+ * 確信度や isCorrectFinger には依存させない。判定が unknown を増やしても推論回数は
+ * 変わらないようにするため (#28)。
+ *
  * レイアウトにキーが無ければ判定不能なので false (フォールバックしても意味がない)。
  */
 export function needsOtherHandInference(
@@ -130,8 +133,19 @@ export function needsOtherHandInference(
   mappedTips: Record<string, Point>,
   options: OtherHandFallbackOptions
 ): boolean {
-  const analysis = analyzeKeystrokeAgainstTips(layout, code, mappedTips);
-  if (analysis === null) return false;
-  const settled = analysis.isCorrectFinger === true && analysis.distanceU <= options.confidentDistanceU;
+  const key = findTargetKey(layout, code);
+  if (!key) return false;
+
+  let nearestFinger = '';
+  let nearestDistance = Infinity;
+  for (const [finger, tip] of Object.entries(mappedTips)) {
+    const distance = distanceToKey(key, tip);
+    if (distance < nearestDistance) {
+      nearestFinger = finger;
+      nearestDistance = distance;
+    }
+  }
+  const settled = [getExpectedFinger(layout, code, key)].flat().includes(nearestFinger)
+    && nearestDistance <= options.confidentDistanceU;
   return !settled;
 }

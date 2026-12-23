@@ -46,19 +46,35 @@ export function parseReplayFixture(value: unknown): ReplayFixture {
   array(root.frames, 'frames').forEach((raw, i) => {
     const frame = object(raw, `frames[${i}]`);
     num(frame.timestamp, `frames[${i}].timestamp`);
-    array(frame.hands, `frames[${i}].hands`).forEach((rawHand, h) => {
-      const field = `frames[${i}].hands[${h}]`;
-      const hand = object(rawHand, field);
-      if (hand.handedness !== 'Left' && hand.handedness !== 'Right') {
-        fail(`${field}.handedness`, '"Left" or "Right"');
-      }
-      array(hand.landmarks, `${field}.landmarks`).forEach((point, p) => {
-        numbers(point, ['x', 'y', 'z'], `${field}.landmarks[${p}]`);
-      });
-    });
+    validator.hands(frame.hands, `frames[${i}].hands`);
   });
 
   const keystrokes = validator.keystrokes(root.keystrokes);
+
+  if (root.calibrationQuality !== undefined) validator.calibrationQuality(root.calibrationQuality);
+  if (root.approachFrames !== undefined) {
+    const frameTimes = new Set((root.frames as { timestamp: number }[]).map((f) => f.timestamp));
+    const seen = new Set<unknown>();
+    array(root.approachFrames, 'approachFrames').forEach((raw, i) => {
+      const field = `approachFrames[${i}]`;
+      const approach = object(raw, field);
+      const index = approach.keystrokeIndex;
+      if (!Number.isInteger(index) || (index as number) < 0 || (index as number) >= keystrokes.length) {
+        fail(`${field}.keystrokeIndex`, 'the index of a keystroke');
+      }
+      if (seen.has(index)) fail(`${field}.keystrokeIndex`, 'unique');
+      seen.add(index);
+      num(approach.timestamp, `${field}.timestamp`);
+      num(approach.pressTimestamp, `${field}.pressTimestamp`);
+      if (!frameTimes.has(approach.pressTimestamp as number)) {
+        fail(`${field}.pressTimestamp`, 'the timestamp of a frame');
+      }
+      if ((approach.timestamp as number) >= (approach.pressTimestamp as number)) {
+        fail(`${field}.timestamp`, 'earlier than pressTimestamp');
+      }
+      validator.hands(approach.hands, `${field}.hands`);
+    });
+  }
 
   if (root.labels !== null) {
     const labels = array(root.labels, 'labels');
@@ -78,7 +94,12 @@ export function parseReplayFixture(value: unknown): ReplayFixture {
 // ---------------------------------------------------------------------------
 
 export function replaySession(fixture: ReplayFixture): SessionData {
-  const session = new TypingSession(fixture.layout, fixture.homography, fixture.calibrationCameraSize);
+  const session = new TypingSession(
+    fixture.layout,
+    fixture.homography,
+    fixture.calibrationCameraSize,
+    fixture.calibrationQuality
+  );
   session.startSession();
   for (const frame of fixture.frames) {
     session.processFrame(
@@ -88,6 +109,17 @@ export function replaySession(fixture: ReplayFixture): SessionData {
       fixture.frameSize.height,
       fixture.isMirrored
     );
+  }
+  for (const approach of fixture.approachFrames ?? []) {
+    const press = fixture.frames.find((f) => f.timestamp === approach.pressTimestamp);
+    if (!press) continue;
+    session.recordApproach({
+      ...approach,
+      pressHands: press.hands,
+      canvasWidth: fixture.frameSize.width,
+      canvasHeight: fixture.frameSize.height,
+      mirror: fixture.isMirrored,
+    });
   }
   session.loadKeystrokes(fixture.keystrokes.map((k) => ({ ...k })));
   session.stopSession();
@@ -152,6 +184,10 @@ export interface ReplayMetrics {
   attributionAccuracy: Ratio;
   sensitivity: Ratio;
   falseRejectRate: Ratio;
+  /** wrong-finger strokes judged correct / all wrong-finger strokes */
+  falseAcceptRate: Ratio;
+  /** other = no matching frame, or the key is not in the layout */
+  undeterminedReasons: { outOfReach: number; ambiguous: number; other: number };
   groups: { correctFinger: GroupCount; wrongFinger: GroupCount; unresolved: GroupCount };
   unresolved: { keyNotInLayout: number; noFingerRule: number };
 }
@@ -184,6 +220,8 @@ export function summarizeReplay(fixture: ReplayFixture, session: SessionData): R
   let attributed = 0;
   let wrongFlagged = 0;
   let correctFlagged = 0;
+  let wrongAccepted = 0;
+  const undeterminedReasons = { outOfReach: 0, ambiguous: 0, other: 0 };
 
   session.keystrokes.forEach((result, i) => {
     const label = labels[i];
@@ -198,8 +236,12 @@ export function summarizeReplay(fixture: ReplayFixture, session: SessionData): R
     count(labelMatrix, label, column);
     count(expectedMatrix, expected ? expected.join('|') : UNRESOLVED, column);
 
-    if (!judged) undetermined++;
-    else if (result.predictedFinger === label) attributed++;
+    if (!judged) {
+      undetermined++;
+      if (result.undeterminedReason === 'out-of-reach') undeterminedReasons.outOfReach++;
+      else if (result.undeterminedReason === 'ambiguous') undeterminedReasons.ambiguous++;
+      else undeterminedReasons.other++;
+    } else if (result.predictedFinger === label) attributed++;
 
     let group = groups.unresolved;
     if (!expected) {
@@ -211,6 +253,7 @@ export function summarizeReplay(fixture: ReplayFixture, session: SessionData): R
     } else {
       group = groups.wrongFinger;
       if (result.isCorrectFinger === false) wrongFlagged++;
+      if (result.isCorrectFinger === true) wrongAccepted++;
     }
     group.total++;
     if (!judged) group.undetermined++;
@@ -228,6 +271,8 @@ export function summarizeReplay(fixture: ReplayFixture, session: SessionData): R
     attributionAccuracy: ratio(attributed, total - undetermined),
     sensitivity: ratio(wrongFlagged, groups.wrongFinger.total),
     falseRejectRate: ratio(correctFlagged, groups.correctFinger.total),
+    falseAcceptRate: ratio(wrongAccepted, groups.wrongFinger.total),
+    undeterminedReasons,
     groups,
     unresolved,
   };

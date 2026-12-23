@@ -30,6 +30,15 @@ without a camera or MediaPipe.
    npm run -s replay:metrics -- labelled.json --json
    ```
 
+## Approach frames
+
+With `?replay=1` the analyzer also infers, for every keystroke that has one, the frame from about
+100 ms before the keydown (both hands). The fixture stores them as `approachFrames`
+(`keystrokeIndex`, `timestamp`, `pressTimestamp`, `hands` before matching to the press hands) with
+`calibrationQuality`, so the judgement constants (`JUDGEMENT` in `domain/fingerAnalysis.ts`) can be
+re-tuned without recording again. The app's verdict only reads them for ambiguous keystrokes.
+Older captures have neither field and replay without approach and with an unmeasured residual.
+
 ## Clock
 
 `frames[].timestamp` and `keystrokes[].timestamp` are both in session time (ms, 0 = session start).
@@ -55,11 +64,13 @@ non-personal text, as a fixture under a different, deliberate name.
 | attribution accuracy | predicted = label, over judged strokes |
 | sensitivity | wrong-finger strokes judged wrong / all wrong-finger strokes, undetermined included |
 | false reject rate | correct-finger strokes judged wrong / all correct-finger strokes, undetermined included |
+| false accept rate | wrong-finger strokes judged correct / all wrong-finger strokes, undetermined included |
+| undetermined reasons | out of reach / ambiguous / other (no matching frame, key not in the layout) |
 | unresolved expectation | the key is not in the layout, or has no finger rule; excluded from both rates |
 
 The expectation comes from the layout and key code, so a lost frame cannot shrink a denominator.
 The app marks a "no finger rule" key (for example Delete) as wrong when a fingertip is within
-1.5U, so such strokes count against the app-visible accuracy but not the rates above.
+reach (at most 1.5U), so such strokes count against the app-visible accuracy but not the rates above.
 
 ## Limits
 

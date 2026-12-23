@@ -24,6 +24,8 @@ export interface KeystrokeLog {
   expectedFinger?: string | string[];
   isCorrectFinger?: boolean;
   distanceU?: number;
+  confidence?: number;
+  undeterminedReason?: 'out-of-reach' | 'ambiguous';
 }
 
 export interface SessionData {

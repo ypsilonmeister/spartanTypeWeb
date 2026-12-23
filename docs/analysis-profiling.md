@@ -94,8 +94,17 @@ Worker 側にも `[AnalysisProfile] HandLandmarker delegate: ...` が単独で�
 | `frames.cropped` | 期待する手の側だけを切り出して推論したフレーム数 |
 | `frames.fullFrame` | 全体を両手で推論したフレーム数 (期待する手が不明・両手にまたがる・切り出し無効) |
 | `inference.fallbackToOtherHand` | 期待する手だけでは判定を確定できず (期待指がキーの上 0.5U 以内で最近傍になっていない)、もう片方の手も推論したフレーム数 |
+| `approach.needed` | 単一フレームでは曖昧で、接近量が要った打鍵数 |
+| `approach.inferred` | 打鍵前フレーム (Q) の推論が完了した回数 (両手にまたがると 1 打鍵で 2 回。`frames.inferred` には含まない) |
+| `approach.unavailable` | 接近量が要るが Q の画像がなかった打鍵数 |
+| `approach.failed` | Q の切り出し・推論に失敗した回数 (判定は接近量なしに戻る) |
 | `inference.fallbackUnavailable` | 上のフォールバックが必要だったが、もう片方の切り出しが間に合わなかった回数 |
 | `targets.missedExpectedHand` | フォールバック無効時に、期待する手がキーに届いていなかった打鍵数 |
+
+単一フレームでは指が決まらない打鍵に限り、keydown の 100ms 前以降で最初のフレームも推論して
+キーへの接近量を足す (#28)。画像は全打鍵ぶん短時間だけ保持し、推論は `approach.needed` の
+打鍵に限る。押下フレームは推論枠を片付くまで 1 つ持つ。`?replay=1` の記録時は全打鍵を推論する
+ので、解析時間の計測には使わないこと。
 
 解析は「打鍵ごとに keydown 以降の最初のフレーム」だけを推論する
 (`domain/frameTargetSelector.ts`、F は `offlineAnalyzer.ts` の `FRAME_TARGET_OPTIONS`)。

@@ -104,11 +104,11 @@ describe('summarizeReplay', () => {
     expect(m.falseRejectRate).toMatchObject({ numerator: 0, denominator: 2 });
   });
 
-  it('judges a tip at 1.5U and leaves 1.625U undetermined', () => {
+  it('judges a tip inside the reach (about 1.17U unmeasured) and leaves one outside undetermined', () => {
     const m = measure(
       buildFixture([
-        { code: 'KeyA', label: 'LeftPinky', hands: [hand('LeftPinky', A.x - 1.5, A.y)] },
-        { code: 'KeyA', label: 'LeftPinky', hands: [hand('LeftPinky', A.x - 1.625, A.y)] },
+        { code: 'KeyA', label: 'LeftPinky', hands: [hand('LeftPinky', A.x - 1.125, A.y)] },
+        { code: 'KeyA', label: 'LeftPinky', hands: [hand('LeftPinky', A.x - 1.25, A.y)] },
       ])
     );
     expect(m.app.judged).toBe(1);
