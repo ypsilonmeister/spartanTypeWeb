@@ -12,6 +12,8 @@ type VideoWithCallback = HTMLVideoElement & {
 export interface CaptureRegion {
   id: string;
   rect?: CropRect;
+  /** 補助の画像。取得に失敗してもこの領域を飛ばすだけで、onError にしない。 */
+  optional?: boolean;
 }
 
 /**
@@ -146,7 +148,11 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): VideoF
     for (const region of regions) {
       profiler.count('frames.capturedRegions');
       const endBitmapSpan = profiler.span('decode.createImageBitmap');
-      bitmapForRegion(region)
+      // Promise で包むので、optional な領域は同期の例外 (drawImage) も下の catch に入る。
+      const pending = region.optional
+        ? new Promise<ImageBitmap>((resolve) => resolve(bitmapForRegion(region)))
+        : bitmapForRegion(region);
+      pending
         .then((bitmap) => {
           endBitmapSpan();
           if (cancelled || ended) {
@@ -157,7 +163,10 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): VideoF
         })
         .catch((error) => {
           endBitmapSpan();
-          reportRejection(error);
+          if (!region.optional) reportRejection(error);
+          else if (!cancelled && !ended) {
+            console.warn(`[Analysis] Optional frame region "${region.id}" could not be captured:`, error);
+          }
         });
     }
   };

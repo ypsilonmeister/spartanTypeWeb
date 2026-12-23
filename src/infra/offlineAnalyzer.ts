@@ -814,7 +814,8 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
         };
         approachImages.set(timestampMs, image);
         approachIndices.forEach((i) => approachImageByKeystroke.set(i, image));
-        regions.push({ id: REGION_APPROACH });
+        // 補助の画像なので、取得できなければ接近量なしで続ける (approach.unavailable)。
+        regions.push({ id: REGION_APPROACH, optional: true });
       }
 
       // P が諦められた打鍵 (maxLagMs 超過) のぶんは手放す。
