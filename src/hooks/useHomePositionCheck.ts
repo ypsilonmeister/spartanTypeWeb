@@ -7,6 +7,7 @@ import {
 } from '../domain/homePositionCheck';
 import type { HomeAnchor, HomeCheckResult, HomeSample } from '../domain/homePositionCheck';
 import type { TypingSession } from '../domain/typingSession';
+import { captureVideoBitmap } from '../infra/videoBitmap';
 import { createHomeCheckRequestId } from '../infra/workerProtocol';
 import type { DetectRequest, WorkerResponse } from '../infra/workerProtocol';
 import { mapMediaPipeResults } from '../utils/mediapipeUtils';
@@ -14,7 +15,6 @@ import type { KeyboardLayout } from '../types/kle';
 
 export const HOME_CHECK_INTERVAL_MS = 400;
 export const HOME_CHECK_TIMEOUT_MS = 10_000;
-const MAX_BITMAP_WIDTH = 640;
 
 export type HomeCheckState = HomeCheckResult | { status: 'checking' };
 
@@ -120,14 +120,7 @@ export function useHomePositionCheck(options: UseHomePositionCheckOptions) {
 
       const pending = { id: createHomeCheckRequestId(), width, height };
       run.pending = pending;
-      const resize =
-        width > MAX_BITMAP_WIDTH
-          ? {
-              resizeWidth: MAX_BITMAP_WIDTH,
-              resizeHeight: Math.round((height * MAX_BITMAP_WIDTH) / width),
-            }
-          : undefined;
-      createImageBitmap(video, resize)
+      captureVideoBitmap(video)
         .then((image) => {
           if (runRef.current !== run) {
             image.close();
