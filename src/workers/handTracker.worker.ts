@@ -99,7 +99,20 @@ self.onmessage = (e: MessageEvent<WorkerRequest>) => {
     initLandmarker();
   } else if (request.type === 'SET_OPTIONS') {
     applyOptions(request.numHands);
-  } else if (request.type === 'DETECT' && landmarker && request.image) {
+  } else if (request.type === 'DETECT') {
+    // 送り手は応答を受けて次を送るので、推論できなくても必ず 1 回は返す。
+    if (!landmarker || !request.image) {
+      request.image?.close?.();
+      self.postMessage({
+        type: 'DETECT_ERROR',
+        error: landmarker ? 'DETECT request has no image.' : 'HandLandmarker is not initialized.',
+        timestamp: request.timestamp,
+        keystrokeIndex: request.keystrokeIndex,
+        requestId: request.requestId
+      } satisfies WorkerResponse);
+      return;
+    }
+
     try {
       const detectTimestamp = getMonotonicDetectTimestamp(request.timestamp);
       const detectStart = isAnalysisProfilingEnabled ? performance.now() : 0;
@@ -133,10 +146,6 @@ self.onmessage = (e: MessageEvent<WorkerRequest>) => {
       if (typeof request.image.close === 'function') {
         request.image.close();
       }
-    }
-  } else if (request.type === 'DETECT' && request.image) {
-    if (typeof request.image.close === 'function') {
-      request.image.close();
     }
   }
 };

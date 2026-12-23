@@ -89,14 +89,23 @@ export class TypingSession {
   }
 
   public exportSession(): string {
-    const enrichedKeystrokes = this.keystrokes.map(ks => {
-      const nearestFrame = this.findNearestFrame(ks.timestamp);
+    // 打鍵番号つきのフレームがあるセッションは番号だけで対応付ける。時刻で引くと、
+    // 間引かれた打鍵が隣の打鍵のフレームで判定されてしまう。
+    const taggedFrames = new Map<number, FrameLog>();
+    for (const frame of this.frames) {
+      if (frame.keystrokeIndex !== undefined) taggedFrames.set(frame.keystrokeIndex, frame);
+    }
 
-      if (!nearestFrame) {
+    const enrichedKeystrokes = this.keystrokes.map((ks, index) => {
+      const frame = taggedFrames.size > 0
+        ? taggedFrames.get(index)
+        : this.findNearestFrame(ks.timestamp);
+
+      if (!frame) {
         return { ...ks, isCorrectFinger: undefined };
       }
 
-      const analysis = analyzeKeystrokeAgainstTips(this.layout, ks.code, nearestFrame.mappedTips);
+      const analysis = analyzeKeystrokeAgainstTips(this.layout, ks.code, frame.mappedTips);
       if (!analysis) {
         return { ...ks, isCorrectFinger: undefined };
       }
@@ -169,12 +178,17 @@ export class TypingSession {
     timestamp: number,
     canvasWidth: number,
     canvasHeight: number,
-    mirror = true
+    mirror = true,
+    keystrokeIndex?: number
   ): Point[] {
     const { mappedTips, uiPointers } = this.mapHandsToTips(hands, canvasWidth, canvasHeight, mirror);
 
     if (this.isRecording) {
-      this.frames.push({ timestamp, mappedTips });
+      this.frames.push(
+        keystrokeIndex === undefined
+          ? { timestamp, mappedTips }
+          : { timestamp, mappedTips, keystrokeIndex }
+      );
       this.sortedFramesCache = null;
     }
 

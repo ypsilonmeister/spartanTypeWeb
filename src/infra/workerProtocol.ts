@@ -12,6 +12,18 @@ export function isHomeCheckRequestId(requestId: string | undefined): boolean {
   return !!requestId?.startsWith(HOME_CHECK_PREFIX);
 }
 
+const REALTIME_PREFIX = 'realtime:';
+// 打鍵番号はセッションごとに 0 に戻るので、番号だけでは応答を対応付けられない。
+let realtimeSequence = 0;
+
+export function createRealtimeRequestId(): string {
+  return `${REALTIME_PREFIX}${++realtimeSequence}`;
+}
+
+export function isRealtimeRequestId(requestId: string | undefined): boolean {
+  return !!requestId?.startsWith(REALTIME_PREFIX);
+}
+
 export interface InitRequest {
   type: 'INIT';
 }
