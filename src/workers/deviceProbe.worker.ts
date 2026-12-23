@@ -110,8 +110,9 @@ async function probeInit(delegate: 'GPU' | 'CPU') {
  * 同じフレームを iterations 回推論して ms/frame を測る。
  *
  * VIDEO モードはトラッキングが効くため 2 回目以降は palm detection を省いて速くなる。
- * これは実パイプライン (連続フレーム) と同じ条件なので、定常状態の平均を主指標とし、
- * 1 回目 (コールド) は別途返す。
+ * 定常状態の平均を主指標とし、1 回目 (コールド) は別途返す。
+ * オフライン解析は IMAGE モードで毎回 palm detection を走らせるので、この値は
+ * その推論時間を過小評価する。
  */
 function probeBench(image: ImageBitmap, iterations: number, label: string) {
   if (!landmarker) {

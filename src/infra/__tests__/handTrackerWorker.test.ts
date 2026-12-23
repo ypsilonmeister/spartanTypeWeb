@@ -17,6 +17,8 @@ describe('handTracker worker DETECT without a landmarker', () => {
       scope.postMessage.mockClear();
 
       scope.onmessage!({ data: { type: 'DETECT', image, timestamp: 5, requestId: 'realtime:1' } });
+      // DETECT はキューを通るので、返信は非同期になる。
+      await new Promise((resolve) => setTimeout(resolve, 0));
 
       expect(scope.postMessage).toHaveBeenCalledTimes(1);
       expect(scope.postMessage.mock.calls[0][0]).toMatchObject({
