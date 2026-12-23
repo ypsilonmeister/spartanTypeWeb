@@ -83,10 +83,9 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
     handleRecapture,
     onHandsFrame,
     handleReset,
-    handleCanvasMouseDown,
-    handleCanvasMouseMove,
-    handleCanvasMouseUp,
-    handleCanvasMouseLeave,
+    handleCanvasPointerDown,
+    handleCanvasPointerMove,
+    handleCanvasPointerEnd,
   } = useCalibrationCapture({
     activeLayout,
     canvasRef,
@@ -218,10 +217,9 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
           onCameraSourceChange={setCameraSource}
           onSubmitAnswer={submitAnswer}
           onRestartRemote={restartRemote}
-          onCanvasMouseDown={handleCanvasMouseDown}
-          onCanvasMouseMove={handleCanvasMouseMove}
-          onCanvasMouseUp={handleCanvasMouseUp}
-          onCanvasMouseLeave={handleCanvasMouseLeave}
+          onCanvasPointerDown={handleCanvasPointerDown}
+          onCanvasPointerMove={handleCanvasPointerMove}
+          onCanvasPointerEnd={handleCanvasPointerEnd}
         />
 
         <CalibrationInteractionPanel

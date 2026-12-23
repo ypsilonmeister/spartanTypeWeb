@@ -221,18 +221,121 @@ describe('useCalibrationCapture', () => {
     expect(showToast).toHaveBeenCalledWith('calibration.tooFewFramesToast', 'warning');
   });
 
-  const drag = (api: ReturnType<typeof render>, index: number, dx: number) => {
-    const p = api.captured[index].camera;
-    const canvasEvent = (x: number) =>
-      ({ clientX: x, clientY: p.y }) as unknown as React.MouseEvent<HTMLCanvasElement>;
+  const setPointerCapture = vi.fn();
+  /** canvas と同じ大きさ (CSS px = canvas px) で表示されているとみなす。 */
+  const mockCanvasElement = () =>
     Object.assign(canvas, {
+      setPointerCapture,
       getBoundingClientRect: () => ({ left: 0, top: 0, width: canvas.width, height: HEIGHT }),
     });
-    api.handleCanvasMouseDown(canvasEvent(p.x));
-    render().handleCanvasMouseMove(canvasEvent(p.x + dx));
-    render().handleCanvasMouseUp();
+  const pointer = (
+    x: number,
+    y: number,
+    init: { pointerId?: number; pointerType?: string; button?: number } = {}
+  ) =>
+    ({
+      clientX: x,
+      clientY: y,
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      ...init,
+    }) as unknown as React.PointerEvent<HTMLCanvasElement>;
+
+  const drag = (api: ReturnType<typeof render>, index: number, dx: number) => {
+    const p = api.captured[index].camera;
+    mockCanvasElement();
+    api.handleCanvasPointerDown(pointer(p.x, p.y));
+    render().handleCanvasPointerMove(pointer(p.x + dx, p.y));
+    render().handleCanvasPointerEnd(pointer(p.x + dx, p.y));
     return render();
   };
+
+  /** 完了画面で先頭の点をタッチでつかむ。 */
+  const grab = () => {
+    setPointerCapture.mockClear();
+    const api = calibrate();
+    mockCanvasElement();
+    const before = api.captured[0];
+    const { x, y } = before.camera;
+    api.handleCanvasPointerDown(pointer(x + 10, y - 5, { pointerType: 'touch' }));
+    return { before, x, y };
+  };
+  const moveTo = (x: number, y: number, pointerId = 1) => {
+    render().handleCanvasPointerMove(pointer(x, y, { pointerId }));
+    return render().captured[0];
+  };
+
+  it('captures a touch pointer and moves the point by the pointer delta', () => {
+    const { x, y } = grab();
+    expect(setPointerCapture).toHaveBeenCalledWith(1);
+    expect(render().draggedPointIndex).toBe(0);
+    const point = moveTo(x + 40, y + 15);
+    expect(point.camera.x).toBeCloseTo(x + 30);
+    expect(point.camera.y).toBeCloseTo(y + 20);
+    expect(point.adjusted).toBe(true);
+  });
+
+  it('changes nothing on a press without movement', () => {
+    const { before, x, y } = grab();
+    const captured = render().captured;
+    render().handleCanvasPointerMove(pointer(x + 10, y - 5));
+    render().handleCanvasPointerEnd(pointer(x + 10, y - 5));
+    expect(render().captured).toBe(captured);
+    expect(render().captured[0]).toBe(before);
+  });
+
+  it('ignores a second pointer while dragging', () => {
+    const { before, x, y } = grab();
+    const other = render().captured[1].camera;
+    render().handleCanvasPointerDown(pointer(other.x, other.y, { pointerId: 2 }));
+    expect(render().draggedPointIndex).toBe(0);
+    expect(moveTo(x + 50, y, 2)).toBe(before);
+    render().handleCanvasPointerEnd(pointer(x, y, { pointerId: 2 }));
+    expect(render().draggedPointIndex).toBe(0);
+    expect(moveTo(x + 30, y).camera.x).toBeCloseTo(x + 20);
+    expect(setPointerCapture).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends the drag on cancel or lost capture and ignores later moves', () => {
+    const { before, x, y } = grab();
+    render().handleCanvasPointerEnd(pointer(x, y));
+    render().handleCanvasPointerEnd(pointer(x, y));
+    expect(render().draggedPointIndex).toBeNull();
+    expect(moveTo(x + 50, y)).toBe(before);
+  });
+
+  it('keeps dragging outside the canvas and clamps to its edges', () => {
+    const { x, y } = grab();
+    expect(moveTo(-500, -500).camera).toEqual({ x: 0, y: 0 });
+    expect(moveTo(5000, 5000).camera).toEqual({ x: WIDTH, y: HEIGHT });
+    expect(moveTo(x + 10, y - 5).camera.x).toBeCloseTo(x);
+  });
+
+  it('does not start a drag for a non-primary button or outside the complete phase', () => {
+    let api = calibrate();
+    mockCanvasElement();
+    setPointerCapture.mockClear();
+    const { x, y } = api.captured[0].camera;
+    api.handleCanvasPointerDown(pointer(x, y, { button: 2 }));
+    expect(render().draggedPointIndex).toBeNull();
+
+    api.handleRecapture();
+    api = render();
+    expect(api.phase).not.toBe('complete');
+    api.handleCanvasPointerDown(pointer(x, y));
+    expect(render().draggedPointIndex).toBeNull();
+    expect(setPointerCapture).not.toHaveBeenCalled();
+  });
+
+  it.each(['handleReset', 'handleRecapture'] as const)('%s clears an active drag', (action) => {
+    const { x, y } = grab();
+    render()[action]();
+    expect(render().draggedPointIndex).toBeNull();
+    const captured = render().captured;
+    render().handleCanvasPointerMove(pointer(x + 50, y));
+    expect(render().captured).toBe(captured);
+  });
 
   it('recaptures one corner key by replacing its point', () => {
     let api = drag(calibrate(), 8, 60);
