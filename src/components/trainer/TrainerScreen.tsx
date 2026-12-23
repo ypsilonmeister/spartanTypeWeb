@@ -8,6 +8,7 @@ import type { UnanalyzedSessionData, SessionData } from '../../types/session';
 import { useWorker } from '../../hooks/useWorker';
 import { usePracticeDrill } from '../../hooks/usePracticeDrill';
 import { useSessionRecorder } from '../../hooks/useSessionRecorder';
+import { useKeystrokeStills } from '../../hooks/useKeystrokeStills';
 import { useRealtimeFeedback } from '../../hooks/useRealtimeFeedback';
 import { useHomePositionCheck } from '../../hooks/useHomePositionCheck';
 import { useVideoSize } from '../../hooks/useVideoSize';
@@ -119,6 +120,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
     stopOfflineRecording,
     stopRecordingCapture,
   } = useSessionRecorder({ videoRef, calibrationCameraSize });
+  const { startStills, captureStill, stopStills, disposeStills } = useKeystrokeStills(videoRef);
   const recordingCapability = useMemo(
     () => detectRecordingCapability(stream),
     [stream]
@@ -234,8 +236,9 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
       finishHomeCheck();
       handleKeyCode(code);
       captureRealtimeFrame(keystrokeIndex);
+      captureStill(keystrokeIndex);
     }
-  }, [captureRealtimeFrame, finishHomeCheck, handleKeyCode]);
+  }, [captureRealtimeFrame, captureStill, finishHomeCheck, handleKeyCode]);
 
   useEffect(() => {
     handleKeyPressRef.current = handleKeyPress;
@@ -305,23 +308,22 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
         return;
       }
       
-      const finalizeSession = (blob: Blob | null) => {
-        if (onSessionComplete) {
-          onSessionComplete({
-            blob,
-            recordingDurationMs,
-            videoOriginOffsetMs,
-            keystrokes: engineRef.current!.getRawKeystrokes(),
-            homography: homography!,
-            calibrationCameraSize: recordingCameraSizeRef.current ?? calibrationCameraSize,
-            calibrationQuality,
-            isMirrored
-          });
-        }
-      };
+      // 静止画の撮りかけを待つ間に次の録画が始まっても混ざらないよう、先に読む。
+      const keystrokes = engineRef.current.getRawKeystrokes();
+      const cameraSize = recordingCameraSizeRef.current ?? calibrationCameraSize;
 
-      const blob = await stopOfflineRecording();
-      finalizeSession(blob);
+      const [blob, stills] = await Promise.all([stopOfflineRecording(), stopStills()]);
+      onSessionComplete?.({
+        blob,
+        recordingDurationMs,
+        videoOriginOffsetMs,
+        keystrokes,
+        homography: homography!,
+        calibrationCameraSize: cameraSize,
+        calibrationQuality,
+        isMirrored,
+        stills
+      });
       
     } else {
       // state が古い可能性があるので、開始直前の video を読み直す。
@@ -362,6 +364,7 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
               startOfflineRecording((err) => {
                 if (!isMountedRef.current) return;
                 activeRecordingModeRef.current = null;
+                disposeStills();
                 cancelHomeCheck();
                 engineRef.current?.stopSession();
                 setIsRecording(false);
@@ -377,6 +380,14 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
               activeRecordingModeRef.current = 'offline';
               sessionStartRef.current = performance.now();
               engineRef.current!.startSession();
+              // 録画キャンバスは直前にサイズが決まっている。静止画も動画と同じ寸法にする。
+              const recordingCanvas = recordingCanvasRef.current;
+              if (recordingCanvas) {
+                startStills(
+                  { width: recordingCanvas.width, height: recordingCanvas.height },
+                  sessionStartRef.current
+                );
+              }
               setIsRecording(true);
               resetProgress();
               startHomeCheck();

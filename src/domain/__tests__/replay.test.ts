@@ -124,12 +124,17 @@ describe('summarizeReplay', () => {
 describe('parseReplayFixture', () => {
   const valid = HAND_COUNTED.wrongFingerLostFrame;
 
+  it.each(['stills', 'video'])('accepts frameSource %s', (frameSource) => {
+    expect(parseReplayFixture({ ...valid, frameSource }).frameSource).toBe(frameSource);
+  });
+
   it.each<[string, Record<string, unknown>, RegExp]>([
     ['version', { version: 2 }, /version/],
     ['provenance', { provenance: undefined }, /provenance/],
     ['layout', { layout: { width: 1, height: 1 } }, /layout\.keys/],
     ['homography', { homography: [1, 2, 3] }, /homography/],
     ['frame size', { frameSize: {} }, /frameSize\.width/],
+    ['frame source', { frameSource: 'camera' }, /frameSource/],
     ['frames', { frames: [{ timestamp: 0 }] }, /frames\[0\]\.hands/],
     ['keystrokes', { keystrokes: [{ timestamp: 0, key: 'a' }] }, /keystrokes\[0\]\.code/],
     ['finger name', { labels: ['LeftIndex', 'LeftFoot'] }, /labels\[1\]/],

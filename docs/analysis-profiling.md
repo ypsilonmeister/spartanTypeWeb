@@ -56,13 +56,32 @@ location.reload();
 
 `wall` は解析開始から `onComplete` までの実時間 (ms)。以下はすべてその内訳。
 
+### 映像源 (`analysis.frameSource`)
+
+解析は 2 つの映像源のどちらかを使う。
+
+- `stills`: 打鍵ごとに録画中に撮った JPEG。動画は再生しないので
+  `wall ≈ 打鍵数 × F × 推論時間 + JPEG の復号`。
+- `video`: 録画動画を 3 倍速で再生する。`wall ≈ max(duration / 3, 打鍵数 × F × 推論時間)`。
+  読み込んだ `.spartan-pending` は静止画を持たないので常にこちら。
+
+静止画が速いのは `打鍵数 × F × 推論時間 < duration / 3` のときだけ。推論が 150ms/frame の端末で
+約 2 打鍵/秒より速く打つと、どちらの経路も推論が律速する。
+
+静止画が打鍵の 98% 未満しか覆わなければ最初から `video` を使う。解析中に復号できない静止画が
+出て 98% を割ったら、途中で `video` に切り替えて `analysis.fallback: stills-unreadable` を残す。
+切り替えた場合、`wall` と `frames.*`・`inference.*` には静止画側で使ったぶんも含まれる
+(`targets.*` は最後の試行だけ)。
+
 ### notes (前提条件)
 
 | キー | 意味 |
 | --- | --- |
 | `session.durationSec` | セッション長 (録画長) 秒 |
 | `session.keystrokes` | 総打鍵数 |
-| `video.resolution` | 実際に録画された解像度 (`useSessionRecorder` の 960px 上限適用後) |
+| `analysis.frameSource` | `stills` か `video` |
+| `analysis.fallback` | `stills-unreadable`: 静止画の解析を打ち切って動画に切り替えた |
+| `video.resolution` | 実際に録画された解像度 (`useSessionRecorder` の 960px 上限適用後)。`video.*`、`analysis.playbackRate`、`analysis.videoOriginOffsetMs` は `video` のときだけ出る |
 | `video.durationSec` | video 要素が報告した尺 |
 | `video.frameCallback` | `requestVideoFrameCallback` か `requestAnimationFrame` フォールバックか |
 | `analysis.playbackRate` | 解析時の再生倍率 (現在 3) |
@@ -91,6 +110,12 @@ Worker 側にも `[AnalysisProfile] HandLandmarker delegate: ...` が単独で�
 | `targets.abandoned` | 500ms 以上過ぎてしまい諦めた目標数 (seek 等の異常時) |
 | `targets.unreached` | 動画が終わるまで到達しなかった目標数 (動画より後の打鍵) |
 
+| `stills.count` / `stills.totalKB` | 撮れた静止画の枚数と JPEG の合計 |
+| `stills.uncovered` | 150ms 以内の自分の静止画が無い打鍵数。`video` でも静止画があれば出る |
+| `stills.skipped` | エンコード待ちが上限 (8) で撮らなかった回数 |
+| `stills.failed` | 撮ろうとして失われた回数 (ビットマップ生成・エンコーダ・停止までに未完了) |
+| `stills.timeoutCaptures` | 次の映像フレームが来ず 100ms のタイマーで撮った回数 (撮影は成功しうる) |
+| `stills.decodeErrors` | 解析で復号できなかった静止画の数。`targets.captured` は復号前に数えるので、そのぶんも含む |
 | `frames.cropped` | 期待する手の側だけを切り出して推論したフレーム数 |
 | `frames.fullFrame` | 全体を両手で推論したフレーム数 (期待する手が不明・両手にまたがる・切り出し無効) |
 | `inference.fallbackToOtherHand` | 期待する手だけでは判定を確定できず (期待指がキーの上 0.5U 以内で最近傍になっていない)、もう片方の手も推論したフレーム数 |
@@ -120,6 +145,7 @@ G/T/V 等が正解に化けていた (Issue #21)。
 
 | バケット | 何を測っているか | 走る場所 |
 | --- | --- | --- |
+| `decode.still` | 静止画 JPEG の復号 (`stills` のみ) | メイン (非同期) |
 | `decode.drawImage` | video → canvas の同期描画 (デコード済みフレームの取り出し) | メイン |
 | `decode.createImageBitmap` | canvas → ImageBitmap の生成 (呼び出しから resolve まで) | メイン (非同期) |
 | `transfer.postMessage` | Worker への転送呼び出し自体 | メイン |
@@ -137,7 +163,7 @@ G/T/V 等が正解に化けていた (Issue #21)。
 - `inference.detectForVideo` は Worker スレッドで、メインスレッドのデコードと
   **並行して**走る。したがって各バケットの合計は `wall` を超えうるし、
   逆に足しても `wall` に届かないこともある (待ち時間が入るため)。
-- `wall` の下限は理屈上 `video.durationSec / analysis.playbackRate`。
+- `video` の場合、`wall` の下限は理屈上 `video.durationSec / analysis.playbackRate`。
   それを超えた分はおおむね `wait.pausedMs` (推論待ちで止めた時間) で説明できるはず。
   推論が 150ms/frame の端末では `wall ≈ max(duration / 3, 打鍵数 × F × 0.15s)`。
 - `decode.createImageBitmap` は非同期区間なので、他の処理と重なった時間も含む。

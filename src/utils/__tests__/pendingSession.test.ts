@@ -68,6 +68,19 @@ describe('pending session file', () => {
     }
   );
 
+  it('never writes keystroke stills', async () => {
+    const stills = {
+      width: 2,
+      height: 2,
+      items: [{ timestampMs: 1, keystrokeIndices: [0], image: new Blob(['jpeg']) }],
+      stats: { skipped: 0, failed: 0, timeoutCaptures: 0 },
+    };
+    const encoded = encodePendingSession({ ...full, stills }, layout);
+    expect(await bytes(encoded)).toEqual(await bytes(encodePendingSession(full, layout)));
+    expect((await decodePendingSession(encoded)).data).not.toHaveProperty('stills');
+    expect((await decodePendingSession(fileWith({ stills: { items: [] } }))).data).not.toHaveProperty('stills');
+  });
+
   it('accepts the unpatched test header', async () => {
     await expect(decodePendingSession(fileWith({}))).resolves.toBeDefined();
   });

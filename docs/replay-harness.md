@@ -33,11 +33,14 @@ without a camera or MediaPipe.
 ## Clock
 
 `frames[].timestamp` and `keystrokes[].timestamp` are both in session time (ms, 0 = session start).
-The analyzer converts video time once: `sessionMs = videoMs + videoOriginOffsetMs`.
+`frameSource` says which images the landmarks came from: `stills` (one JPEG per keystroke, already
+in session time) or `video` (the recording). Absent means `video`.
+
+For video, the analyzer converts video time once: `sessionMs = videoMs + videoOriginOffsetMs`.
 
 `videoOriginOffsetMs` is (video t=0) − (session start). It is signed and normally negative,
 because recording starts before the session does. It is already applied to `frames`, so replay
-only validates it. When the field is absent the offset was **not measured** (older captures, or
+only validates it. A `stills` capture never has the field. For `video`, its absence means the offset was **not measured** (older captures, or
 the first draw was skipped); 0 was assumed and those captures cannot be corrected afterwards.
 
 ## Privacy

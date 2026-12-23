@@ -1,53 +1,21 @@
 import { noopAnalysisProfiler, type AnalysisProfiler } from './analysisProfiler';
-import type { CropRect } from '../domain/frameCrop';
+import type { CaptureRegion, FrameSource, FrameSourceCallbacks } from './frameSource';
+
+export type { CaptureRegion, FrameDecision } from './frameSource';
 
 type VideoWithCallback = HTMLVideoElement & {
   requestVideoFrameCallback: (callback: () => void) => number;
 };
 
-/**
- * 1 フレームから切り出す領域。rect が無ければフレーム全体。
- * 呼び出し側は id で「どの領域の ImageBitmap か」を受け取る。
- */
-export interface CaptureRegion {
-  id: string;
-  rect?: CropRect;
-}
-
-/**
- * 提示されたフレームをどう扱うか。
- * - capture: 指定した領域ごとに ImageBitmap 化して onFrame へ渡す
- * - skip:    何もしない (推論対象ではない)
- * - wait:    推論したいがキューが埋まっている。フレームを捨てずに再生を止め、
- *            resume() が呼ばれたら同じフレームを評価し直す
- */
-export type FrameDecision =
-  | 'skip'
-  | 'wait'
-  | { action: 'capture'; regions: CaptureRegion[] };
-
-interface VideoFrameSourceOptions {
+interface VideoFrameSourceOptions extends FrameSourceCallbacks {
   blob: Blob;
   video: HTMLVideoElement;
   canvas: HTMLCanvasElement;
   playbackRate: number;
   expectedDurationSeconds?: number;
-  /** 提示フレームの動画時刻 (ms) を受け取り、扱いを返す。 */
-  decideFrame: (timestampMs: number) => FrameDecision;
-  onFrame: (bitmap: ImageBitmap, timestampMs: number, regionId: string) => void;
   onProgress: (progress: number) => void;
-  onLoaded: (width: number, height: number, duration: number) => void;
-  onEnded: () => void;
-  onError: (error: unknown) => void;
   /** 計測用。VITE_ANALYSIS_PROFILE が無効なときは no-op が渡る。 */
   profiler?: AnalysisProfiler;
-}
-
-export interface VideoFrameSource {
-  start: () => void;
-  cancel: () => void;
-  /** 'wait' で止めた再生を再開する。止まっていなければ何もしない。 */
-  resume: () => void;
 }
 
 export function calculatePlaybackProgress(
@@ -63,7 +31,7 @@ export function calculatePlaybackProgress(
   return Math.min(100, Math.max(0, (currentTime / duration) * 100));
 }
 
-export function createVideoFrameSource(options: VideoFrameSourceOptions): VideoFrameSource {
+export function createVideoFrameSource(options: VideoFrameSourceOptions): FrameSource {
   const {
     blob,
     video,

@@ -26,6 +26,35 @@ export interface KeystrokeLog {
   distanceU?: number;
 }
 
+/** どの映像源から指を判定したか。無いのは 'video'。 */
+export type FrameSourceKind = 'stills' | 'video';
+
+/** 打鍵直後のカメラ映像 1 枚。メモリ上にだけ持ち、保存も送信もしない。 */
+export interface KeystrokeStill {
+  /** Session time (ms, 0 = session start). Already on the keystroke clock. */
+  timestampMs: number;
+  /** Keystrokes that requested this frame, as indices into `keystrokes`. */
+  keystrokeIndices: number[];
+  /** image/jpeg */
+  image: Blob;
+}
+
+export interface KeystrokeStills {
+  width: number;
+  height: number;
+  /** Strictly ascending `timestampMs`. */
+  items: KeystrokeStill[];
+  /** Counts captures, not keystrokes. For the profiler only. */
+  stats: {
+    /** Captures not attempted because the encode queue was full. */
+    skipped: number;
+    /** Captures attempted but lost: createImageBitmap, encoder, or not finished by stop(). */
+    failed: number;
+    /** Captures triggered by the timeout. These can still succeed. */
+    timeoutCaptures: number;
+  };
+}
+
 export interface SessionData {
   /** Absent in files exported before the field was introduced. */
   schemaVersion?: number;
@@ -41,6 +70,7 @@ export interface SessionData {
    * 無いのは「未計測」(0 ではない)。
    */
   videoOriginOffsetMs?: number;
+  frameSource?: FrameSourceKind;
 }
 
 export interface UnanalyzedSessionData {
@@ -53,4 +83,5 @@ export interface UnanalyzedSessionData {
   calibrationCameraSize?: CalibrationCameraSize;
   calibrationQuality?: CalibrationQuality;
   isMirrored?: boolean;
+  stills?: KeystrokeStills;
 }
