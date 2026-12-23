@@ -92,8 +92,12 @@ function start(count: number, stills = makeStills(count), onReplayCapture?: (f: 
   });
 }
 
-async function options() {
-  worker.emit({ type: 'SET_OPTIONS_RESULT', numHands: 1, ok: true });
+const optionRequests = () => worker.messages.flatMap((m) => (m.type === 'SET_OPTIONS' ? [m] : []));
+/** The analysis requests; restores use the default running mode. */
+const analysisRequests = () => optionRequests().filter((m) => m.runningMode === 'IMAGE');
+
+async function options(ok = true, requestId = analysisRequests().at(-1)!.requestId) {
+  worker.emit({ type: 'SET_OPTIONS_RESULT', numHands: 1, runningMode: 'IMAGE', requestId, ok });
   await flush();
 }
 
@@ -187,15 +191,13 @@ describe('analysis from stills', () => {
 
   it('analyses the full frame when the hand count cannot be changed', async () => {
     start(1);
-    worker.emit({ type: 'SET_OPTIONS_RESULT', numHands: 1, ok: false });
-    await flush();
+    await options(false);
     expect(worker.detects.map((d) => d.requestId)).toEqual(['full']);
   });
 
   it('shows progress over the targets and an ETA without a duration', async () => {
     start(4);
-    worker.emit({ type: 'SET_OPTIONS_RESULT', numHands: 1, ok: false });
-    await flush();
+    await options(false);
     await answer();
     const last = onProgress.mock.calls.at(-1)![0];
     expect(last.progress).toBe(25);
@@ -255,8 +257,7 @@ describe('unreadable stills', () => {
     broken = new Set([2]);
     const onReplayCapture = vi.fn<(fixture: ReplayFixture) => void>();
     start(10, makeStills(10), onReplayCapture);
-    worker.emit({ type: 'SET_OPTIONS_RESULT', numHands: 1, ok: false });
-    await flush();
+    await options(false);
     // Two inferences are pending, so the third still waits.
     expect(worker.detects).toHaveLength(2);
     await answer();
@@ -275,8 +276,7 @@ describe('unreadable stills', () => {
   async function fallBackWithOnePending() {
     broken = new Set([2]);
     const run = start(10);
-    worker.emit({ type: 'SET_OPTIONS_RESULT', numHands: 1, ok: false });
-    await flush();
+    await options(false);
     await answer();
     return run;
   }
@@ -308,5 +308,59 @@ describe('unreadable stills', () => {
     video!.onError(new Error('video'));
     video!.onError(new Error('again'));
     expect(onError).toHaveBeenCalledOnce();
+  });
+});
+
+describe('integration with IMAGE mode and coverage', () => {
+  it('switches to IMAGE mode and restores VIDEO with two hands', async () => {
+    start(2);
+    await options();
+    await answerAll();
+    expect(optionRequests().map((m) => [m.numHands, m.runningMode])).toEqual([[1, 'IMAGE'], [2, 'VIDEO']]);
+  });
+
+  it('ignores a repeated reply to the stills attempt while the video attempt waits', async () => {
+    broken = new Set([0]);
+    start(1);
+    const stale = analysisRequests()[0].requestId;
+    await options();
+    expect(analysisRequests()).toHaveLength(2);
+    expect(analysisRequests()[1].requestId).not.toBe(stale);
+    await options(true, stale);
+    expect(controls.start).not.toHaveBeenCalled();
+    await options();
+    expect(controls.start).toHaveBeenCalledOnce();
+  });
+
+  it('reports the coverage of the stills run', async () => {
+    start(2);
+    await options();
+    await answerAll();
+    expect(onComplete.mock.calls[0][0].analysisCoverage).toEqual({
+      totalKeystrokes: 2,
+      processedKeystrokes: 2,
+    });
+  });
+
+  it('does not count stills-attempt keystrokes in the fallback video coverage', async () => {
+    broken = new Set([2]);
+    start(10);
+    await options(false);
+    await answerAll();
+    await options();
+    video!.onEnded();
+    expect(onComplete.mock.calls[0][0].analysisCoverage).toEqual({
+      totalKeystrokes: 10,
+      processedKeystrokes: 0,
+    });
+  });
+
+  it('passes pause and resume of the fallback video through as status', async () => {
+    broken = new Set([0]);
+    start(1);
+    await options();
+    video!.onInterrupted!();
+    video!.onResumed!();
+    expect(onProgress.mock.calls.slice(-2).map(([p]) => p.status)).toEqual(['paused', 'analyzing']);
   });
 });

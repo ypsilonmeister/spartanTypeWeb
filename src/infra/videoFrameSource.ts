@@ -14,9 +14,19 @@ interface VideoFrameSourceOptions extends FrameSourceCallbacks {
   playbackRate: number;
   expectedDurationSeconds?: number;
   onProgress: (progress: number) => void;
+  /** 再生が中断した (タブ非表示や外部からの pause)。中断 1 回につき 1 度だけ呼ぶ。 */
+  onInterrupted?: () => void;
+  /** onInterrupted の後、再生が戻った。 */
+  onResumed?: () => void;
   /** 計測用。VITE_ANALYSIS_PROFILE が無効なときは no-op が渡る。 */
   profiler?: AnalysisProfiler;
 }
+
+/** 有限の duration の末尾とみなす幅 (秒)。 */
+const END_EPSILON_SECONDS = 0.05;
+const RETRY_DELAY_MS = 500;
+/** 再生位置が進まないまま再試行できる回数。 */
+const MAX_RETRIES = 5;
 
 export function calculatePlaybackProgress(
   currentTime: number,
@@ -44,14 +54,25 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): FrameS
     onLoaded,
     onEnded,
     onError,
+    onInterrupted,
+    onResumed,
     profiler = noopAnalysisProfiler,
   } = options;
 
-  let cancelled = false;
-  let ended = false;
-  // 'wait' で自分から止めている間 true。video.paused だけでは「解析が終わった」
-  // 扱いになってしまうので、意図した一時停止と区別する。
+  // 'active' から 'ended' / 'failed' / 'cancelled' のどれかに 1 度だけ移る。
+  let phase: 'active' | 'ended' | 'failed' | 'cancelled' = 'active';
+  // handleLoadedData が済み、サイズと playbackRate が設定されている。
+  let loaded = false;
+  // 'wait' で自分から止めている間 true。外部からの pause と区別し、resume() が再開する。
   let pausedForBackpressure = false;
+  let interrupted = false;
+  // 現在の play() の番号。古い play() の結果は無視する。
+  let playAttempt = 0;
+  // フレームコールバックが 1 つ予約済み。pause をまたいで残るのでループの二重化を防ぐ。
+  let frameRequested = false;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryCount = 0;
+  let furthestTime = 0;
   let pauseStartedAt = 0;
   let lastProcessedTime = -1;
   // 計測専用。lastProcessedTime と違い「キャプチャできたか」に関係なく
@@ -65,12 +86,6 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): FrameS
       : expectedDurationSeconds
   );
 
-  // A play() or bitmap promise can reject because cancel() cleared the video.
-  const reportRejection = (error: unknown) => {
-    if (cancelled || ended) return;
-    onError(error);
-  };
-
   const reportProgress = () => {
     onProgress(calculatePlaybackProgress(
       video.currentTime,
@@ -79,7 +94,20 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): FrameS
     ));
   };
 
-  const requestNextFrame = (callback: () => void) => {
+  const isHidden = () => document.visibilityState === 'hidden';
+
+  // expectedDurationSeconds は壁時計の推定値なので、終了判定には使わない。
+  const isAtEnd = () => video.ended || (
+    video.paused
+    && Number.isFinite(video.duration)
+    && video.duration > 0
+    && video.currentTime >= video.duration - END_EPSILON_SECONDS
+  );
+
+  const requestNextFrame = () => {
+    if (frameRequested) return;
+    frameRequested = true;
+    const callback = () => processVideoFrame();
     if ('requestVideoFrameCallback' in video) {
       (video as VideoWithCallback).requestVideoFrameCallback(callback);
     } else {
@@ -117,7 +145,7 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): FrameS
       bitmapForRegion(region)
         .then((bitmap) => {
           endBitmapSpan();
-          if (cancelled || ended) {
+          if (phase !== 'active') {
             bitmap.close();
             return;
           }
@@ -125,7 +153,7 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): FrameS
         })
         .catch((error) => {
           endBitmapSpan();
-          reportRejection(error);
+          fail(error);
         });
     }
   };
@@ -149,6 +177,7 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): FrameS
       // 再生を止めれば新しいフレームは提示されないので、ループもここで途切れる。
       pausedForBackpressure = true;
       pauseStartedAt = performance.now();
+      playAttempt++;
       profiler.count('frames.waitedForSlot');
       video.pause();
       reportProgress();
@@ -162,38 +191,179 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): FrameS
     return true;
   };
 
-  const processVideoFrame = () => {
-    if (cancelled || ended) return;
-    if (video.ended || (video.paused && !pausedForBackpressure)) {
-      ended = true;
-      onEnded();
+  const clearRetryTimer = () => {
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    retryTimer = null;
+  };
+
+  const reportInterrupted = () => {
+    if (interrupted) return;
+    interrupted = true;
+    onInterrupted?.();
+  };
+
+  const reportResumed = () => {
+    if (!interrupted) return;
+    interrupted = false;
+    onResumed?.();
+  };
+
+  /** 終了状態へ移る。すでに終了していれば false。 */
+  const terminate = (next: 'ended' | 'failed' | 'cancelled'): boolean => {
+    if (phase !== 'active') return false;
+    phase = next;
+    pausedForBackpressure = false;
+    playAttempt++;
+    clearRetryTimer();
+    video.removeEventListener('loadeddata', handleLoadedData);
+    video.removeEventListener('ended', finish);
+    video.removeEventListener('pause', handlePaused);
+    video.removeEventListener('error', handleError);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    return true;
+  };
+
+  const finish = () => {
+    if (!terminate('ended')) return;
+    onProgress(100);
+    onEnded();
+  };
+
+  const fail = (error: unknown) => {
+    if (!terminate('failed')) return;
+    video.pause();
+    onError(error);
+  };
+
+  const scheduleRetry = () => {
+    if (retryCount >= MAX_RETRIES) {
+      fail(new Error('Video playback kept pausing and could not be resumed.'));
+      return;
+    }
+    clearRetryTimer();
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (phase !== 'active' || isHidden() || pausedForBackpressure) return;
+      if (isAtEnd()) {
+        finish();
+        return;
+      }
+      retryCount++;
+      reportInterrupted();
+      playAndSchedule();
+    }, RETRY_DELAY_MS);
+  };
+
+  /**
+   * pause イベント・フレームコールバック・AbortError のどれから来ても、
+   * 1 回の一時停止は 1 回だけ扱う。
+   */
+  const handlePaused = () => {
+    if (phase !== 'active' || !loaded || !video.paused) return;
+    if (isAtEnd()) {
+      finish();
+      return;
+    }
+    if (isHidden() || pausedForBackpressure || retryTimer !== null) return;
+    playAttempt++;
+    // すぐ play() しない: 末尾では pause が ended より先に来る。
+    scheduleRetry();
+  };
+
+  /** 再生はすべてここから始める。 */
+  const playAndSchedule = () => {
+    if (phase !== 'active' || !loaded || isHidden() || pausedForBackpressure) return;
+    // 終端の video に play() すると先頭から再生し直してしまう。
+    if (isAtEnd()) {
+      finish();
       return;
     }
 
+    const attempt = ++playAttempt;
+    const isStale = () => attempt !== playAttempt || phase !== 'active';
+    const handleStarted = () => {
+      if (video.paused) {
+        handlePaused();
+        return;
+      }
+      reportResumed();
+      requestNextFrame();
+    };
+
+    video.play().then(
+      () => {
+        if (!isStale()) handleStarted();
+      },
+      (error: unknown) => {
+        if (isStale()) return;
+        if ((error as { name?: string } | null)?.name === 'AbortError') handleStarted();
+        else fail(error);
+      }
+    );
+  };
+
+  const processVideoFrame = () => {
+    if (phase !== 'active') return;
+    frameRequested = false;
+    if (video.ended) {
+      finish();
+      return;
+    }
+    if (pausedForBackpressure) return;
+    if (video.paused) {
+      handlePaused();
+      return;
+    }
+
+    // 進んだかどうかはここでだけ判定する (play() の解決は進捗ではない)。
+    if (video.currentTime > furthestTime) {
+      furthestTime = video.currentTime;
+      retryCount = 0;
+    }
     profiler.count('frames.callbackTicks');
 
     if (!evaluateCurrentFrame()) return;
 
     reportProgress();
-    requestNextFrame(processVideoFrame);
+    requestNextFrame();
   };
 
   const resume = () => {
-    if (!pausedForBackpressure || cancelled || ended) return;
+    // 非表示の間に空いた枠は、表示に戻ったときに評価し直す。
+    if (!pausedForBackpressure || phase !== 'active' || isHidden()) return;
     profiler.add('wait.pausedMs', performance.now() - pauseStartedAt);
 
     // 止めていたフレームをまず評価し直す (キューが空いたので capture になるはず)。
     // まだ埋まっていれば再び 'wait' になり、pausedForBackpressure は立ったまま。
     pausedForBackpressure = false;
-    const shouldContinue = evaluateCurrentFrame();
-    if (!shouldContinue) return;
+    if (!evaluateCurrentFrame()) return;
 
-    video.play()
-      .then(() => requestNextFrame(processVideoFrame))
-      .catch(reportRejection);
+    playAndSchedule();
+  };
+
+  // 非表示ではフレームコールバックが止まるのに再生が進むことがあるので、自分で止める。
+  const holdWhileHidden = () => {
+    clearRetryTimer();
+    retryCount = 0;
+    playAttempt++;
+    video.pause();
+    reportInterrupted();
+  };
+
+  const handleVisibilityChange = () => {
+    if (phase !== 'active' || !loaded) return;
+    if (isHidden()) {
+      holdWhileHidden();
+    } else if (pausedForBackpressure) {
+      reportResumed();
+      resume();
+    } else {
+      playAndSchedule();
+    }
   };
 
   const handleLoadedData = () => {
+    if (phase !== 'active' || loaded) return;
     video.width = video.videoWidth;
     video.height = video.videoHeight;
     canvas.width = video.videoWidth;
@@ -202,21 +372,14 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): FrameS
     onLoaded(video.videoWidth, video.videoHeight, getDuration() ?? video.duration);
 
     video.playbackRate = playbackRate;
-    video.play()
-      .then(() => requestNextFrame(processVideoFrame))
-      .catch(reportRejection);
-  };
-
-  const handleEnded = () => {
-    if (ended) return;
-    ended = true;
-    onProgress(100);
-    onEnded();
+    loaded = true;
+    if (isHidden()) holdWhileHidden();
+    else playAndSchedule();
   };
 
   const handleError = () => {
     const mediaError = video.error;
-    onError(new Error(mediaError
+    fail(new Error(mediaError
       ? `Video error (code ${mediaError.code}): ${mediaError.message || 'no further detail'}`
       : 'Video error: the recording could not be read.'));
   };
@@ -224,17 +387,16 @@ export function createVideoFrameSource(options: VideoFrameSourceOptions): FrameS
   return {
     start: () => {
       video.addEventListener('loadeddata', handleLoadedData);
-      video.addEventListener('ended', handleEnded);
+      video.addEventListener('ended', finish);
+      video.addEventListener('pause', handlePaused);
       video.addEventListener('error', handleError);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
       video.src = url;
     },
     resume,
     cancel: () => {
-      cancelled = true;
-      pausedForBackpressure = false;
-      video.removeEventListener('loadeddata', handleLoadedData);
-      video.removeEventListener('ended', handleEnded);
-      video.removeEventListener('error', handleError);
+      // 終了・失敗の後でも video の解放は必要。
+      terminate('cancelled');
       video.pause();
       video.removeAttribute('src');
       video.load();

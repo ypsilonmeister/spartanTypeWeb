@@ -55,6 +55,12 @@ export interface KeystrokeStills {
   };
 }
 
+/** How many of the typed keystrokes the offline analysis got through. */
+export interface AnalysisCoverage {
+  totalKeystrokes: number;
+  processedKeystrokes: number;
+}
+
 export interface SessionData {
   /** Absent in files exported before the field was introduced. */
   schemaVersion?: number;
@@ -71,6 +77,8 @@ export interface SessionData {
    */
   videoOriginOffsetMs?: number;
   frameSource?: FrameSourceKind;
+  /** Absent for realtime sessions, sessions without video and older files. */
+  analysisCoverage?: AnalysisCoverage;
 }
 
 export interface UnanalyzedSessionData {

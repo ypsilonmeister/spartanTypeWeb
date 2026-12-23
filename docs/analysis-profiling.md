@@ -121,6 +121,8 @@ Worker 側にも `[AnalysisProfile] HandLandmarker delegate: ...` が単独で�
 | `inference.fallbackToOtherHand` | 期待する手だけでは判定を確定できず (期待指がキーの上 0.5U 以内で最近傍になっていない)、もう片方の手も推論したフレーム数 |
 | `inference.fallbackUnavailable` | 上のフォールバックが必要だったが、もう片方の切り出しが間に合わなかった回数 |
 | `targets.missedExpectedHand` | フォールバック無効時に、期待する手がキーに届いていなかった打鍵数 |
+| `inference.mode.IMAGE` | IMAGE モード (`detect()`) で推論した回数。通常はこちらだけになる |
+| `inference.mode.VIDEO` | VIDEO モード (`detectForVideo()`) で推論した回数。0 でなければモード切替に失敗している (両方あれば混在) |
 
 解析は「打鍵ごとに keydown 以降の最初のフレーム」だけを推論する
 (`domain/frameTargetSelector.ts`、F は `offlineAnalyzer.ts` の `FRAME_TARGET_OPTIONS`)。
@@ -152,7 +154,7 @@ G/T/V 等が正解に化けていた (Issue #21)。
 | `transfer.roundTrip` | postMessage から DETECT_RESULT 受信までの往復 | またぎ |
 | `transfer.queueAndCopy` | `roundTrip - detectMs` = 転送 + Worker のキュー待ち | またぎ |
 | `wait.pausedMs` | 目標フレーム待ちで video を止めていた合計時間 | メイン |
-| `inference.detectForVideo` | **MediaPipe 推論そのもの** | Worker |
+| `inference.detectForVideo` | **MediaPipe 推論そのもの**。`detect()` も含む (過去の計測と比べられるよう名前は変えていない) | Worker |
 | `postprocess.mapResults` | MediaPipe 結果 → `HandData` 変換 | メイン |
 | `postprocess.processFrame` | **座標変換** (landmark → 画面 → ホモグラフィ) とフレームログ追加 | メイン |
 | `finalize.exportSession` | **集計** (打鍵 ↔ フレーム対応付け + 指判定 + JSON 化) | メイン |
@@ -230,6 +232,10 @@ LAN の `http://` は secure context ではなく `getUserMedia` が失敗する
 なお 30fps の録画を 3x 再生すると毎秒 90 フレームの提示が必要になるが、
 ディスプレイのリフレッシュレート (60Hz) が上限になるため、
 どれだけ速い端末でも `requestVideoFrameCallback` に届くのは約 2/3 が上限になる。
+
+**6. MediaPipe 実測 — モード**
+プローブは VIDEO モードで測る。オフライン解析は IMAGE モードで毎回 palm detection を
+走らせるので、ここの値は**解析時の推論時間を過小評価する**。
 
 **6. MediaPipe 実測 — `検出手数`**
 0 のときは手が写っておらず landmark モデルが走っていない = **推論時間の過小評価**。

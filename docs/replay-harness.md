@@ -68,6 +68,6 @@ The app marks a "no finger rule" key (for example Delete) as wrong when a finger
 
 - Frames are stored after crop selection and hand merging. Replay re-measures side assignment,
   homography, frame matching, finger judgement and aggregation. A change to frame targeting,
-  cropping or `needsOtherHandInference` needs a new capture.
+  cropping, `needsOtherHandInference` or the MediaPipe running mode needs a new capture.
 - The fixtures in `src/domain/__tests__/fixtures/replay/` are **synthetic**. They guard against
   regressions and say nothing about real-world accuracy.

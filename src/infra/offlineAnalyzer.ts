@@ -26,6 +26,7 @@ import type {
 } from '../types/session';
 import { mapMediaPipeResults } from '../utils/mediapipeUtils';
 import {
+  createSetOptionsRequestId,
   isHomeCheckRequestId,
   isRealtimeRequestId,
   type DetectRequest,
@@ -66,11 +67,17 @@ const EXPECTED_HAND_CROP = {
   fallbackToOtherHand: true,
   /** もう片方の手も推論するかのしきい値 (frameCrop.needsOtherHandInference)。 */
   otherHandFallback: DEFAULT_OTHER_HAND_FALLBACK,
-  /** 通常時 (realtime feedback と共有) の numHands。解析後に戻す。 */
-  defaultNumHands: 2,
   /** SET_OPTIONS の応答をこれだけ待って来なければ切り出しを諦めて全体推論に落ちる。 */
   setOptionsTimeoutMs: 5000,
 };
+
+/**
+ * 解析中のワーカー設定。別々の打鍵の切り出しを続けて推論するので、前の要求の手の位置を
+ * 引き継ぐ VIDEO モードではなく IMAGE モードにする (Issue #27)。
+ */
+const ANALYSIS_WORKER_OPTIONS = { numHands: 1, runningMode: 'IMAGE' } as const;
+/** 通常時 (realtime feedback と共有) の設定。解析後に戻す。 */
+const DEFAULT_WORKER_OPTIONS = { numHands: 2, runningMode: 'VIDEO' } as const;
 
 const REGION_FULL = 'full';
 const REGION_EXPECTED = 'expected';
@@ -86,7 +93,7 @@ interface PendingCrop {
   expectedHands: HandData[] | null;
 }
 
-export type OfflineAnalysisStatus = 'preparing' | 'analyzing' | 'finalizing';
+export type OfflineAnalysisStatus = 'preparing' | 'analyzing' | 'paused' | 'finalizing';
 
 export interface OfflineAnalysisProgress {
   progress?: number;
@@ -95,8 +102,9 @@ export interface OfflineAnalysisProgress {
   remainingMs?: number | null;
 }
 
-/** Inference bookkeeping of one captured frame, for the ETA. */
+/** Inference bookkeeping of one captured frame, for the ETA and the coverage. */
 interface FrameWork {
+  keystrokeIndices: number[];
   targets: number;
   inferenceMs: number;
   sentAt: number;
@@ -224,7 +232,7 @@ interface AnalysisAttempt {
   /** フレーム供給を止め、以後は応答を数えるだけにする。 */
   abandon: () => void;
   pendingFrames: () => number;
-  /** 後始末をして numHands を戻す。以後は何も呼ばない。 */
+  /** 後始末をしてワーカー設定を戻す。以後は何も呼ばない。 */
   cancel: () => void;
 }
 
@@ -266,9 +274,8 @@ function createAnalysisAttempt(
   // 打鍵時刻はセッション開始が 0、動画時刻は録画の先頭が 0 で、原点が違う。
   // 保存・比較はすべてセッション時刻で行い、変換はこのファイルで一度だけする:
   //   sessionMs = frameMs + originOffsetMs
-  // 映像源の時刻のままのもの (pendingCrops / frameSentAt / worker / onFrame) は識別キーで、
-  // MediaPipe の VIDEO モードは単調増加も要求する。静止画の時刻は元からセッション時刻なので
-  // 原点差は適用しない。動画で未計測なら 0 として扱う。
+  // 映像源の時刻のままのもの (pendingCrops / frameSentAt / worker / onFrame) は識別キー。
+  // 静止画の時刻は元からセッション時刻なので原点差は適用しない。動画で未計測なら 0 として扱う。
   const offsetField = stills ? {} : measuredOffsetField(unanalyzedData);
   const originOffsetMs = offsetField.videoOriginOffsetMs ?? 0;
   const outputFields = { ...offsetField, frameSource: sourceKind };
@@ -296,15 +303,19 @@ function createAnalysisAttempt(
   /** 復号できなかった静止画の時刻。 */
   const unreadableStills = new Set<number>();
   let finalizeTimer: number | null = null;
-  // SET_OPTIONS(numHands: 1) が成功したときだけ切り出しを使う。
+  // 解析用の SET_OPTIONS が成功したときだけ切り出しを使う。
   let cropActive = false;
   // Restoring depends on the request, not on the reply: a cancel or timeout can come first.
-  let oneHandRequested = false;
+  let optionsRequested = false;
+  // 自分の切替要求。共有ワーカーには前の run や試行の応答も届く。
+  let optionsRequestId: string | null = null;
   let optionsTimer: number | null = null;
   const frameWork = new Map<number, FrameWork>();
   let settledTargets = 0;
   let timedTargets = 0;
   let timedInferenceMs = 0;
+  // Keystrokes whose frame was actually analyzed (a frame without hands counts).
+  const processedKeystrokes = new Set<number>();
   let settleOptions: ((ok: boolean) => void) | null = null;
 
   const closePendingBitmaps = () => {
@@ -312,14 +323,15 @@ function createAnalysisAttempt(
     pendingCrops.clear();
   };
 
-  // 解析中だけ numHands: 1 にしているので、realtime feedback 用に戻す。
+  // 解析中だけ切り替えているので、realtime feedback 用に戻す。
   const restoreWorkerOptions = () => {
     cropActive = false;
-    if (!oneHandRequested) return;
-    oneHandRequested = false;
+    if (!optionsRequested) return;
+    optionsRequested = false;
     const request: SetOptionsRequest = {
       type: 'SET_OPTIONS',
-      numHands: EXPECTED_HAND_CROP.defaultNumHands,
+      ...DEFAULT_WORKER_OPTIONS,
+      requestId: createSetOptionsRequestId(),
     };
     worker.postMessage(request);
   };
@@ -342,6 +354,7 @@ function createAnalysisAttempt(
       finalizeTimer = null;
     }
     closePendingBitmaps();
+    frameWork.clear();
     restoreWorkerOptions();
   };
 
@@ -417,7 +430,14 @@ function createAnalysisAttempt(
       labels: null,
     });
     completed = true;
-    onComplete({ ...parsed, ...outputFields });
+    onComplete({
+      ...parsed,
+      ...outputFields,
+      analysisCoverage: {
+        totalKeystrokes: unanalyzedData.keystrokes.length,
+        processedKeystrokes: processedKeystrokes.size,
+      },
+    });
   };
 
   const sentKey = (timestamp: number, region: string) => `${timestamp}|${region}`;
@@ -464,13 +484,14 @@ function createAnalysisAttempt(
     });
   };
 
-  /** The frame needs no more inference. `timed` is false after an error. */
-  const settleFrame = (timestamp: number, timed: boolean) => {
+  /** The frame needs no more inference. `analyzed` is false after an error. */
+  const settleFrame = (timestamp: number, analyzed: boolean) => {
     const work = frameWork.get(timestamp);
     if (!work) return;
     frameWork.delete(timestamp);
     settledTargets += work.targets;
-    if (timed) {
+    if (analyzed) {
+      for (const index of work.keystrokeIndices) processedKeystrokes.add(index);
       timedTargets += work.targets;
       timedInferenceMs += work.inferenceMs;
     }
@@ -537,6 +558,7 @@ function createAnalysisAttempt(
       if (profile) {
         profiler.add('inference.detectForVideo', profile.detectMs);
         profiler.note('mediapipe.delegate', profile.delegate);
+        profiler.count(`inference.mode.${profile.runningMode}`);
       }
       profiler.count('frames.inferred');
       const work = frameWork.get(timestamp);
@@ -598,7 +620,7 @@ function createAnalysisAttempt(
         settleFrame(timestamp, false);
       }
       console.error('[Analysis] Worker detection frame error:', event.data.error);
-    } else if (event.data.type === 'SET_OPTIONS_RESULT' && event.data.numHands === 1) {
+    } else if (event.data.type === 'SET_OPTIONS_RESULT' && event.data.requestId === optionsRequestId) {
       if (!event.data.ok) {
         console.warn('[Analysis] Hand tracker option change failed:', event.data.error);
       }
@@ -642,6 +664,7 @@ function createAnalysisAttempt(
       const capturedBefore = frameTargets.stats().captured;
       const keystrokeIndices = frameTargets.markCaptured(sessionMs);
       frameWork.set(timestampMs, {
+        keystrokeIndices,
         targets: frameTargets.stats().captured - capturedBefore,
         inferenceMs: 0,
         sentAt: performance.now(),
@@ -709,6 +732,8 @@ function createAnalysisAttempt(
         ? unanalyzedData.recordingDurationMs / 1000
         : undefined,
       onProgress: (progress) => onProgress({ progress, remainingMs: remainingMs() }),
+      onInterrupted: () => onProgress({ status: 'paused' }),
+      onResumed: () => onProgress({ status: 'analyzing' }),
       profiler,
     });
   };
@@ -737,37 +762,43 @@ function createAnalysisAttempt(
     frameSource = createSource();
     noteSource();
 
-    if (EXPECTED_HAND_CROP.enabled) {
-      onProgress({ status: 'preparing' });
-      // 切り出し推論は numHands: 1 が前提。切替に失敗したら従来どおり全体を両手で推論する。
-      new Promise<boolean>((resolve) => {
-        settleOptions = resolve;
-        oneHandRequested = true;
-        worker.postMessage({ type: 'SET_OPTIONS', numHands: 1 } satisfies SetOptionsRequest);
-        optionsTimer = window.setTimeout(() => {
-          optionsTimer = null;
-          if (settleOptions === resolve) {
-            settleOptions = null;
-            resolve(false);
-          }
-        }, EXPECTED_HAND_CROP.setOptionsTimeoutMs);
-      }).then((ok) => {
-        cropActive = ok;
-        if (!ok) {
-          console.warn('[Analysis] Could not switch the hand tracker to numHands=1; analysing full frames.');
+    onProgress({ status: 'preparing' });
+    // 切り出し推論は numHands: 1 が前提。切替に失敗したら従来どおりフレーム全体を推論する。
+    // 切り出しが無効でも、間引いたフレーム間を追跡しないよう IMAGE モードには切り替える。
+    new Promise<boolean>((resolve) => {
+      settleOptions = resolve;
+      optionsRequested = true;
+      optionsRequestId = createSetOptionsRequestId();
+      worker.postMessage({
+        type: 'SET_OPTIONS',
+        ...ANALYSIS_WORKER_OPTIONS,
+        // 切り出さないときは全体を推論するので、両手のままにする。
+        numHands: EXPECTED_HAND_CROP.enabled
+          ? ANALYSIS_WORKER_OPTIONS.numHands
+          : DEFAULT_WORKER_OPTIONS.numHands,
+        requestId: optionsRequestId,
+      } satisfies SetOptionsRequest);
+      optionsTimer = window.setTimeout(() => {
+        optionsTimer = null;
+        if (settleOptions === resolve) {
+          settleOptions = null;
+          resolve(false);
         }
-        profiler.note(
-          'analysis.expectedHandCrop',
-          ok
-            ? `on (width ${EXPECTED_HAND_CROP.widthRatio}, fallback ${EXPECTED_HAND_CROP.fallbackToOtherHand})`
-            : 'off (option change failed)'
-        );
-        startFrameSource();
-      });
-    } else {
-      profiler.note('analysis.expectedHandCrop', 'disabled');
+      }, EXPECTED_HAND_CROP.setOptionsTimeoutMs);
+    }).then((ok) => {
+      cropActive = EXPECTED_HAND_CROP.enabled && ok;
+      if (!ok) {
+        console.warn('[Analysis] Could not switch the hand tracker to IMAGE mode; analysing full frames.');
+      }
+      let cropNote = 'disabled';
+      if (EXPECTED_HAND_CROP.enabled) {
+        cropNote = ok
+          ? `on (width ${EXPECTED_HAND_CROP.widthRatio}, fallback ${EXPECTED_HAND_CROP.fallbackToOtherHand})`
+          : 'off (option change failed)';
+      }
+      profiler.note('analysis.expectedHandCrop', cropNote);
       startFrameSource();
-    }
+    });
   };
 
   const attempt: AnalysisAttempt = {

@@ -16,6 +16,7 @@ import {
   summarizeSamples,
 } from '../domain/calibrationCapture';
 import type { CaptureSample } from '../domain/calibrationCapture';
+import { dragToCanvas, findGrabbedPoint, grabRadiusFor } from '../domain/calibrationDrag';
 import { assessCalibration } from '../domain/calibrationQuality';
 import {
   FINGERTIP_LANDMARK,
@@ -53,6 +54,16 @@ interface ActiveCapture {
   timers: ReturnType<typeof setTimeout>[];
 }
 
+/** 進行中のドラッグ。 */
+interface ActiveDrag {
+  pointerId: number;
+  index: number;
+  /** つかんだ位置から点までのずれ (CSS px)。 */
+  offset: Point;
+  start: Point;
+  moved: boolean;
+}
+
 export function useCalibrationCapture({
   activeLayout,
   canvasRef,
@@ -68,12 +79,8 @@ export function useCalibrationCapture({
   const [draggedPointIndex, setDraggedPointIndex] = useState<number | null>(null);
   // 点を取り込んだ画素座標系。保存するサイズは完了時点の canvas ではなくこちら。
   const [captureSize, setCaptureSize] = useState<CalibrationCameraSize | null>(null);
-  const draggedPointIndexRef = useRef<number | null>(null);
+  const dragRef = useRef<ActiveDrag | null>(null);
   const activeRef = useRef<ActiveCapture | null>(null);
-
-  useEffect(() => {
-    draggedPointIndexRef.current = draggedPointIndex;
-  }, [draggedPointIndex]);
 
   const homeAnchors = useMemo(() => resolveAnchors(activeLayout, HOME_ANCHORS), [activeLayout]);
   const cornerAnchors = useMemo(() => buildStepAnchors(activeLayout), [activeLayout]);
@@ -117,6 +124,7 @@ export function useCalibrationCapture({
     setCaptureSize(null);
     setCornerStep(0);
     setIsRecapture(false);
+    dragRef.current = null;
     setDraggedPointIndex(null);
     setPhase(nextPhase);
   }, []);
@@ -319,9 +327,15 @@ export function useCalibrationCapture({
     if (anchor) startCapture([anchor], false, cornerStep);
   }, [startCapture, cornerStep, cornerAnchors]);
 
+  const endDrag = useCallback(() => {
+    dragRef.current = null;
+    setDraggedPointIndex(null);
+  }, []);
+
   /** 残差が最大のキーを含むステップをやり直す (ホームのキーなら 8 指すべて)。 */
   const handleRecapture = useCallback(() => {
     if (!assessment) return;
+    endDrag();
     const id = anchorId(assessment.worst.anchor);
     const index = cornerAnchors.findIndex((a) => anchorId(a) === id);
     setIsRecapture(true);
@@ -331,7 +345,7 @@ export function useCalibrationCapture({
     } else {
       setPhase('home');
     }
-  }, [assessment, cornerAnchors]);
+  }, [assessment, cornerAnchors, endDrag]);
 
   const handleReset = useCallback(() => {
     cancelCapture();
@@ -343,49 +357,56 @@ export function useCalibrationCapture({
     resetCapture('home');
   }, [cancelCapture, resetCapture]);
 
-  const handleCanvasMouseDown = useCallback(
-    (e: React.MouseEvent<HTMLCanvasElement>) => {
-      if (phase !== 'complete') return;
+  const handleCanvasPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (phase !== 'complete' || e.button !== 0 || dragRef.current) return;
       const canvas = canvasRef.current;
       if (!canvas || sizeDiffersFromCapture(canvas)) return;
-      const rect = canvas.getBoundingClientRect();
-      const mx = ((e.clientX - rect.left) / rect.width) * canvas.width;
-      const my = ((e.clientY - rect.top) / rect.height) * canvas.height;
-
-      let closestIndex = -1;
-      let minDistance = Infinity;
-      captured.forEach((cap, i) => {
-        const dist = Math.hypot(cap.camera.x - mx, cap.camera.y - my);
-        if (dist < minDistance) {
-          minDistance = dist;
-          closestIndex = i;
-        }
-      });
-      if (closestIndex !== -1 && minDistance < 20) {
-        setDraggedPointIndex(closestIndex);
-      }
+      const pointer = { x: e.clientX, y: e.clientY };
+      const grabbed = findGrabbedPoint(
+        captured.map((cap) => cap.camera),
+        pointer,
+        canvas.getBoundingClientRect(),
+        canvas,
+        grabRadiusFor(e.pointerType)
+      );
+      if (!grabbed) return;
+      canvas.setPointerCapture(e.pointerId);
+      dragRef.current = { pointerId: e.pointerId, ...grabbed, start: pointer, moved: false };
+      setDraggedPointIndex(grabbed.index);
     },
     [canvasRef, phase, captured, sizeDiffersFromCapture]
   );
 
-  const handleCanvasMouseMove = useCallback(
-    (e: React.MouseEvent<HTMLCanvasElement>) => {
-      if (phase !== 'complete' || draggedPointIndexRef.current === null) return;
+  const handleCanvasPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const drag = dragRef.current;
       const canvas = canvasRef.current;
-      if (!canvas || sizeDiffersFromCapture(canvas)) return;
-      const rect = canvas.getBoundingClientRect();
-      const mx = ((e.clientX - rect.left) / rect.width) * canvas.width;
-      const my = ((e.clientY - rect.top) / rect.height) * canvas.height;
-      const targetIdx = draggedPointIndexRef.current;
-      setCaptured((prev) => {
-        const updated = [...prev];
-        if (updated[targetIdx]) {
-          updated[targetIdx] = { ...updated[targetIdx], camera: { x: mx, y: my }, adjusted: true };
-        }
-        return updated;
-      });
+      if (!drag || drag.pointerId !== e.pointerId || !canvas) return;
+      if (sizeDiffersFromCapture(canvas)) return;
+      // 筆圧の変化などで位置が同じ move が来ても、手動調整扱いにしない。
+      if (!drag.moved && e.clientX === drag.start.x && e.clientY === drag.start.y) return;
+      const camera = dragToCanvas(
+        { x: e.clientX, y: e.clientY },
+        drag.offset,
+        canvas.getBoundingClientRect(),
+        canvas
+      );
+      if (!camera) return;
+      drag.moved = true;
+      setCaptured((prev) =>
+        prev.map((cap, i) => (i === drag.index ? { ...cap, camera, adjusted: true } : cap))
+      );
     },
-    [canvasRef, phase, sizeDiffersFromCapture]
+    [canvasRef, sizeDiffersFromCapture]
+  );
+
+  /** pointerup / pointercancel / lostpointercapture 共通。何度呼んでもよい。 */
+  const handleCanvasPointerEnd = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (dragRef.current?.pointerId === e.pointerId) endDrag();
+    },
+    [endDrag]
   );
 
   const highlightKeyIndices = useMemo<number[]>(() => {
@@ -449,9 +470,8 @@ export function useCalibrationCapture({
     handleRecapture,
     onHandsFrame,
     handleReset,
-    handleCanvasMouseDown,
-    handleCanvasMouseMove,
-    handleCanvasMouseUp: () => setDraggedPointIndex(null),
-    handleCanvasMouseLeave: () => setDraggedPointIndex(null),
+    handleCanvasPointerDown,
+    handleCanvasPointerMove,
+    handleCanvasPointerEnd,
   };
 }
