@@ -1,4 +1,5 @@
 import type { HandLandmarkerResult } from '@mediapipe/tasks-vision';
+import type { HandLandmarkerDelegate } from './createHandLandmarker';
 
 const HOME_CHECK_PREFIX = 'home-check:';
 // リセットしないので、run や再マウントをまたいでも要求ごとに一意になる。
@@ -10,6 +11,18 @@ export function createHomeCheckRequestId(): string {
 
 export function isHomeCheckRequestId(requestId: string | undefined): boolean {
   return !!requestId?.startsWith(HOME_CHECK_PREFIX);
+}
+
+const REALTIME_PREFIX = 'realtime:';
+// 打鍵番号はセッションごとに 0 に戻るので、番号だけでは応答を対応付けられない。
+let realtimeSequence = 0;
+
+export function createRealtimeRequestId(): string {
+  return `${REALTIME_PREFIX}${++realtimeSequence}`;
+}
+
+export function isRealtimeRequestId(requestId: string | undefined): boolean {
+  return !!requestId?.startsWith(REALTIME_PREFIX);
 }
 
 export interface InitRequest {
@@ -42,11 +55,12 @@ export interface DetectProfile {
   /** landmarker.detectForVideo() 単体の所要時間 (ms)。 */
   detectMs: number;
   /** 実際に初期化できた MediaPipe デリゲート。 */
-  delegate: 'GPU' | 'CPU';
+  delegate: HandLandmarkerDelegate;
 }
 
 export interface InitSuccess {
   type: 'INIT_SUCCESS';
+  delegate: HandLandmarkerDelegate;
 }
 
 export interface InitError {

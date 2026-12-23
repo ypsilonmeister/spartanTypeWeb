@@ -10,6 +10,8 @@ const render = (phase: CalibrationPhase, draggedPointIndex: number | null = null
       <CalibrationCameraPanel
         error={null}
         modelError={null}
+        delegate={null}
+        detectError={null}
         isReady
         phase={phase}
         draggedPointIndex={draggedPointIndex}

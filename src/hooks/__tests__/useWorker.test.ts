@@ -17,8 +17,8 @@ class FakeWorker {
   emit(type: string, event: object) {
     this.listeners[type]?.forEach((listener) => listener(event));
   }
-  succeed() {
-    this.emit('message', { data: { type: 'INIT_SUCCESS' } });
+  succeed(delegate = 'GPU') {
+    this.emit('message', { data: { type: 'INIT_SUCCESS', delegate } });
   }
   fail(error = 'boom') {
     this.emit('message', { data: { type: 'INIT_ERROR', error } });
@@ -111,5 +111,33 @@ describe('worker store', () => {
     store.ensureWorkerStarted();
     expect(FakeWorker.instances).toHaveLength(2);
     expect(state().error).toBeNull();
+  });
+
+  it('publishes the delegate', () => {
+    store.ensureWorkerStarted();
+    last().succeed('CPU');
+    expect(state().delegate).toBe('CPU');
+  });
+
+  it.each([
+    ['INIT error', (w: FakeWorker) => w.fail()],
+    ['load error', (w: FakeWorker) => w.emit('error', { message: '  ' })],
+  ])('terminates and releases the worker on %s', (_, act) => {
+    store.ensureWorkerStarted();
+    act(last());
+    expect(last().terminate).toHaveBeenCalledOnce();
+    expect(state()).toMatchObject({ worker: null, isReady: false, delegate: null });
+    expect(state().error?.trim()).toBeTruthy();
+  });
+
+  it('records a throwing constructor and tries again on the next start', () => {
+    const create = vi.fn(function () {
+      throw new Error('blocked by CSP');
+    });
+    vi.stubGlobal('Worker', create);
+    store.ensureWorkerStarted();
+    expect(state()).toMatchObject({ worker: null, error: 'blocked by CSP' });
+    store.ensureWorkerStarted();
+    expect(create).toHaveBeenCalledTimes(2);
   });
 });

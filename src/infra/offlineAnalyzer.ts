@@ -20,6 +20,7 @@ import type { HandData, HandSide, SessionData, UnanalyzedSessionData } from '../
 import { mapMediaPipeResults } from '../utils/mediapipeUtils';
 import {
   isHomeCheckRequestId,
+  isRealtimeRequestId,
   type DetectRequest,
   type SetOptionsRequest,
   type WorkerResponse,
@@ -382,10 +383,10 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
   };
 
   const handleWorkerMessage = (event: MessageEvent<WorkerResponse>) => {
-    // 遅れて届いたホーム位置チェックの応答。解析のフレームではないので枠も返さない。
+    // 遅れて届いたホーム位置チェックやリアルタイム解析の応答。解析のフレームではないので枠も返さない。
     if (
       (event.data.type === 'DETECT_RESULT' || event.data.type === 'DETECT_ERROR') &&
-      isHomeCheckRequestId(event.data.requestId)
+      (isHomeCheckRequestId(event.data.requestId) || isRealtimeRequestId(event.data.requestId))
     ) {
       return;
     }

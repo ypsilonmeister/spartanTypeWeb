@@ -1,13 +1,11 @@
-import { HandLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
-import {
-  createHandLandmarkerOptions,
-  MEDIAPIPE_WASM_URL,
-} from '../infra/handLandmarkerConfig';
+import type { HandLandmarker } from '@mediapipe/tasks-vision';
+import { createHandLandmarkerWithFallback, describeFailure } from '../infra/createHandLandmarker';
+import type { HandLandmarkerDelegate } from '../infra/createHandLandmarker';
 import type { DetectProfile, WorkerRequest, WorkerResponse } from '../infra/workerProtocol';
 import { isAnalysisProfilingEnabled } from '../infra/analysisProfiler';
 
 let landmarker: HandLandmarker | null = null;
-let activeDelegate: 'GPU' | 'CPU' = 'GPU';
+let activeDelegate: HandLandmarkerDelegate = 'GPU';
 let isInitializing = false;
 let timestampOffset = 0;
 let lastDetectTimestamp = -Infinity;
@@ -25,42 +23,22 @@ function getMonotonicDetectTimestamp(timestamp: number): number {
   return lastDetectTimestamp;
 }
 
-// Initialize the landmarker when the worker starts.
-// Android タブレット等では WebWorker 内の GPU デリゲート初期化が失敗しがちなので、
-// 失敗したら CPU デリゲートへフォールバックして解析を継続できるようにする。
+// Initialize the landmarker when the worker starts (GPU, then CPU).
 async function initLandmarker() {
   if (landmarker || isInitializing) return;
   isInitializing = true;
   try {
-    const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
-
-    try {
-      landmarker = await HandLandmarker.createFromOptions(
-        vision,
-        createHandLandmarkerOptions('GPU')
-      );
-      activeDelegate = 'GPU';
-    } catch (gpuErr) {
-      console.warn(
-        'Worker GPU delegate init failed, falling back to CPU:',
-        gpuErr
-      );
-      landmarker = await HandLandmarker.createFromOptions(
-        vision,
-        createHandLandmarkerOptions('CPU')
-      );
-      activeDelegate = 'CPU';
-    }
+    ({ landmarker, delegate: activeDelegate } = await createHandLandmarkerWithFallback());
 
     if (isAnalysisProfilingEnabled) {
       console.log(`[AnalysisProfile] HandLandmarker delegate: ${activeDelegate}`);
     }
 
-    self.postMessage({ type: 'INIT_SUCCESS' } satisfies WorkerResponse);
+    self.postMessage({ type: 'INIT_SUCCESS', delegate: activeDelegate } satisfies WorkerResponse);
   } catch (err) {
     self.postMessage({
       type: 'INIT_ERROR',
-      error: err instanceof Error ? err.message : String(err)
+      error: describeFailure(err)
     } satisfies WorkerResponse);
   } finally {
     isInitializing = false;
@@ -99,7 +77,20 @@ self.onmessage = (e: MessageEvent<WorkerRequest>) => {
     initLandmarker();
   } else if (request.type === 'SET_OPTIONS') {
     applyOptions(request.numHands);
-  } else if (request.type === 'DETECT' && landmarker && request.image) {
+  } else if (request.type === 'DETECT') {
+    // 送り手は応答を受けて次を送るので、推論できなくても必ず 1 回は返す。
+    if (!landmarker || !request.image) {
+      request.image?.close?.();
+      self.postMessage({
+        type: 'DETECT_ERROR',
+        error: landmarker ? 'DETECT request has no image.' : 'HandLandmarker is not initialized.',
+        timestamp: request.timestamp,
+        keystrokeIndex: request.keystrokeIndex,
+        requestId: request.requestId
+      } satisfies WorkerResponse);
+      return;
+    }
+
     try {
       const detectTimestamp = getMonotonicDetectTimestamp(request.timestamp);
       const detectStart = isAnalysisProfilingEnabled ? performance.now() : 0;
@@ -133,10 +124,6 @@ self.onmessage = (e: MessageEvent<WorkerRequest>) => {
       if (typeof request.image.close === 'function') {
         request.image.close();
       }
-    }
-  } else if (request.type === 'DETECT' && request.image) {
-    if (typeof request.image.close === 'function') {
-      request.image.close();
     }
   }
 };

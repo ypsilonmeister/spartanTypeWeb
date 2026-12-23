@@ -136,7 +136,13 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
     localStorage.setItem('spartan_analysis_mode', mode);
   };
 
-  const { worker, isWorkerReady } = useWorker();
+  const {
+    worker,
+    isWorkerReady,
+    workerError,
+    delegate,
+    restartWorker,
+  } = useWorker();
   const {
     realtimeFeedback,
     setRealtimeFeedback,
@@ -458,6 +464,9 @@ export const TrainerScreen: React.FC<TrainerScreenProps> = ({
           analysisMode={analysisMode}
           onAnalysisModeChange={handleSetAnalysisMode}
           isWorkerReady={isWorkerReady}
+          workerError={workerError}
+          delegate={delegate}
+          onRetryWorker={restartWorker}
           recordingCapability={recordingCapability}
           onToggleRecording={toggleRecording}
           cameraMismatch={cameraMismatch}

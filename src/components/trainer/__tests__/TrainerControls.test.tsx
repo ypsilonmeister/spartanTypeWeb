@@ -26,6 +26,9 @@ function renderControls(overrides: Partial<TrainerControlsProps> = {}) {
     analysisMode: 'offline',
     onAnalysisModeChange: vi.fn(),
     isWorkerReady: true,
+    workerError: null,
+    delegate: 'GPU',
+    onRetryWorker: vi.fn(),
     recordingCapability: { available: true, mimeType: 'video/webm' },
     onToggleRecording: vi.fn(),
     ...overrides,
@@ -53,6 +56,32 @@ describe('TrainerControls', () => {
     expect(html).toContain('<button disabled="" class="trainer-category-btn is-active">Plant</button>');
     expect(html).toContain('<button disabled="" class="trainer-record-btn">trainer.startBtn</button>');
     expect(html).not.toContain('cam-source');
+  });
+
+  it.each(['offline', 'realtime'] as const)(
+    'shows the worker failure with Retry and the CPU note in %s mode',
+    (analysisMode) => {
+      const html = renderControls({
+        analysisMode,
+        isWorkerReady: false,
+        workerError: 'boom',
+        delegate: 'CPU',
+      });
+      expect(html).toContain('boom');
+      expect(html).toContain('worker.retry');
+      expect(html).toContain('worker.cpuNote');
+      expect(html).not.toContain('trainer.modelLoading');
+    }
+  );
+
+  it('keeps offline start enabled after a failure and realtime start disabled', () => {
+    const failed = { isWorkerReady: false, workerError: 'boom' };
+    expect(renderControls({ ...failed, analysisMode: 'offline' })).toContain(
+      '<button class="trainer-record-btn">'
+    );
+    expect(renderControls({ ...failed, analysisMode: 'realtime' })).toContain(
+      '<button disabled="" class="trainer-record-btn">'
+    );
   });
 
   const cameraMismatch = { reason: 'aspect' as const };

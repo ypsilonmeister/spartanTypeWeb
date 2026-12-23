@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { TypingSession } from '../typingSession';
 import { parseKLE } from '../../utils/kleParser';
 import { LAYOUT_PRESETS } from '../../assets/layoutTemplates';
-import type { HandData } from '../../types/session';
+import type { HandData, SessionData } from '../../types/session';
 
 const layout = parseKLE(LAYOUT_PRESETS['us-standard'].data, LAYOUT_PRESETS['us-standard'].isSplit);
 const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -59,5 +59,29 @@ describe('TypingSession.mapHandsToTips', () => {
       'LeftIndex', 'LeftMiddle', 'LeftPinky', 'LeftRing', 'LeftThumb',
       'RightIndex', 'RightMiddle', 'RightPinky', 'RightRing', 'RightThumb',
     ]);
+  });
+});
+
+describe('TypingSession.exportSession with tagged frames', () => {
+  const record = (keystrokeIndex?: number) => {
+    const session = new TypingSession(layout, identity);
+    session.startSession();
+    session.recordKeystroke('a', 'KeyA', 1000);
+    session.recordKeystroke('s', 'KeyS', 1100);
+    session.processFrame([handAt(0.2, 0.25)], 1000, 10, 10, false, keystrokeIndex);
+    return JSON.parse(session.exportSession()) as SessionData;
+  };
+
+  it('leaves a skipped keystroke unjudged even next to another key frame', () => {
+    const { keystrokes, frames } = record(0);
+    expect(typeof keystrokes[0].isCorrectFinger).toBe('boolean');
+    expect(keystrokes[1].isCorrectFinger).toBeUndefined();
+    expect(frames[0].keystrokeIndex).toBe(0);
+  });
+
+  it('keeps the nearest-frame rule and frame shape without tags', () => {
+    const { keystrokes, frames } = record();
+    expect(typeof keystrokes[1].isCorrectFinger).toBe('boolean');
+    expect(Object.keys(frames[0])).toEqual(['timestamp', 'mappedTips']);
   });
 });

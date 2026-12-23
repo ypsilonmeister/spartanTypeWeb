@@ -12,6 +12,8 @@ export interface HandData {
 export interface FrameLog {
   timestamp: number;
   mappedTips: Record<string, Point>; // e.g. { 'LeftThumb': {x,y}, 'RightIndex': {x,y} }
+  /** Keystroke this frame was captured for (realtime mode only). */
+  keystrokeIndex?: number;
 }
 
 export interface KeystrokeLog {

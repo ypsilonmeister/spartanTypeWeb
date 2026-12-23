@@ -9,6 +9,7 @@ import { encodePendingSession, PENDING_SESSION_EXTENSION } from '../../utils/pen
 import { analysisRunReducer, INITIAL_RUN_STATE, resolveAnalysisScreen } from './analysisPhaseState';
 import { AnalysisStatusView } from './AnalysisStatusView';
 import { downloadBlob } from '../../infra/download';
+import '../../styles/cameraPreview.css';
 
 interface AnalysisPhaseProps {
   unanalyzedData: UnanalyzedSessionData;
@@ -32,7 +33,7 @@ export const AnalysisPhase: React.FC<AnalysisPhaseProps> = ({
   onDiscard,
 }) => {
   const { t } = useLanguage();
-  const { worker, isWorkerReady, workerError, isWorkerSlow, restartWorker } = useWorker();
+  const { worker, isWorkerReady, workerError, isWorkerSlow, delegate, restartWorker } = useWorker();
   const [state, dispatch] = useReducer(analysisRunReducer, INITIAL_RUN_STATE);
   const [saveFailure, setSaveFailure] = useState<string | null>(null);
 
@@ -148,6 +149,7 @@ export const AnalysisPhase: React.FC<AnalysisPhaseProps> = ({
         onSave={handleSave}
         onDiscard={onDiscard}
       />
+      {delegate === 'CPU' && <p className="cpu-delegate-note">{t('worker.cpuNote')}</p>}
 
       {/* Mounted in every state: reruns reuse them. */}
       <video

@@ -1,7 +1,11 @@
+import { useState } from 'react';
 import { TrainerScreen } from './components/trainer/TrainerScreen';
 import { CalibrationScreen } from './components/calibration/CalibrationScreen';
 import { DashboardScreen } from './components/dashboard/DashboardScreen';
 import { PhoneCameraPage } from './components/camera/PhoneCameraPage';
+import { CompatibilityNotice } from './components/common/CompatibilityNotice';
+import { evaluateCompatibility } from './domain/browserCompatibility';
+import { detectBrowserFeatures } from './infra/browserFeatures';
 import { useAppSession } from './hooks/useAppSession';
 import { useLanguage } from './hooks/useLanguage';
 import './App.css';
@@ -32,6 +36,12 @@ function MainApp() {
     actions,
   } = useAppSession();
   const { lang, setLang, t } = useLanguage();
+  // Once per page session: dismissal is not persisted, so a browser change shows it again.
+  const [compatibility] = useState(() => evaluateCompatibility(detectBrowserFeatures()));
+  const [continued, setContinued] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  // Until acknowledged, a blocked browser starts neither the camera nor the model.
+  const isGated = compatibility.level === 'blocked' && !continued;
 
   return (
     <div className="app-shell">
@@ -75,7 +85,16 @@ function MainApp() {
       </nav>
 
       <div className="app-content">
-        {mode === 'calibration' && (
+        <CompatibilityNotice
+          report={compatibility}
+          continued={continued}
+          dismissed={dismissed}
+          showBlockedPanel={mode !== 'dashboard'}
+          onContinue={() => setContinued(true)}
+          onDismiss={() => setDismissed(true)}
+        />
+
+        {!isGated && mode === 'calibration' && (
           <CalibrationScreen
             onComplete={actions.handleCalibrationComplete}
             initialCustomLayoutData={customLayoutData}
@@ -83,7 +102,7 @@ function MainApp() {
           />
         )}
 
-        {mode === 'trainer' && homography && (
+        {!isGated && mode === 'trainer' && homography && (
           <TrainerScreen
             layout={layout}
             homography={homography}

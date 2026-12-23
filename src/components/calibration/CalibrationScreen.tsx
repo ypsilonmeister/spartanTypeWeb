@@ -20,6 +20,7 @@ import {
 import { CalibrationCameraPanel } from './CalibrationCameraPanel';
 import { CalibrationInteractionPanel } from './CalibrationInteractionPanel';
 import { CalibrationKeyboardGuide } from './CalibrationKeyboardGuide';
+import type { HandLandmarkerDelegate } from '../../infra/createHandLandmarker';
 import '../../styles/cameraPreview.css';
 import '../../styles/calibration.css';
 
@@ -51,6 +52,8 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
     useCameraSource(videoRef, cameraSource);
   const [isReady, setIsReady] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
+  const [delegate, setDelegate] = useState<HandLandmarkerDelegate | null>(null);
+  const [detectError, setDetectError] = useState<string | null>(null);
 
   // Layout selection
   const [presetId, setPresetId] = useState<LayoutPresetId | 'custom'>('us-standard');
@@ -103,6 +106,8 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
     setPreviewPointers,
     setIsReady,
     setModelError,
+    setDelegate,
+    setDetectError,
   });
 
   const handlePhysicalKeyPress = useCallback(
@@ -199,6 +204,8 @@ export const CalibrationScreen: React.FC<CalibrationScreenProps> = ({
         <CalibrationCameraPanel
           error={error}
           modelError={modelError}
+          delegate={delegate}
+          detectError={detectError}
           isReady={isReady}
           phase={phase}
           draggedPointIndex={draggedPointIndex}
