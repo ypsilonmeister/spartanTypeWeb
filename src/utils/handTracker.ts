@@ -1,12 +1,11 @@
-import { HandLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
-import {
-  HAND_LANDMARKER_OPTIONS,
-  MEDIAPIPE_WASM_URL,
-} from '../infra/handLandmarkerConfig';
+import type { HandLandmarker } from '@mediapipe/tasks-vision';
+import { createHandLandmarkerWithFallback } from '../infra/createHandLandmarker';
+import type { HandLandmarkerDelegate } from '../infra/createHandLandmarker';
 
 export class HandTracker {
   private static instance: HandTracker | null = null;
   private landmarker: HandLandmarker | null = null;
+  private delegate: HandLandmarkerDelegate | null = null;
   private isInitialized = false;
   private initPromise: Promise<void> | null = null;
 
@@ -25,9 +24,9 @@ export class HandTracker {
 
     this.initPromise = (async () => {
       try {
-        const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
-        this.landmarker = await HandLandmarker.createFromOptions(vision, HAND_LANDMARKER_OPTIONS);
-
+        const { landmarker, delegate } = await createHandLandmarkerWithFallback();
+        this.landmarker = landmarker;
+        this.delegate = delegate;
         this.isInitialized = true;
       } catch (error) {
         console.error('Failed to initialize HandLandmarker:', error);
@@ -38,6 +37,11 @@ export class HandTracker {
     })();
 
     return this.initPromise;
+  }
+
+  /** The delegate in use, or null before initialization succeeds. */
+  public getDelegate(): HandLandmarkerDelegate | null {
+    return this.delegate;
   }
 
   public detectForVideo(videoElement: HTMLVideoElement, timestamp: number) {

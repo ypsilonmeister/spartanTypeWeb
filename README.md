@@ -12,7 +12,7 @@ Everything runs client-side. There is no backend server: calibration, hand track
 
 **Try it now, no install needed: https://ypsilonmeister.github.io/spartanTypeWeb/**
 
-All you need is a Chromium-based browser and a webcam.
+You need a webcam. A Chromium-based browser is recommended; see [Supported browsers](#-supported-browsers).
 
 ---
 
@@ -22,7 +22,7 @@ All you need is a Chromium-based browser and a webcam.
 Tracks the 21 3D hand/finger landmarks from your webcam and cross-references the finger that actually pressed a key against the finger *assigned* to that key by the active keyboard layout. Pressing a key with the wrong finger (e.g. reaching with your index finger for a key that belongs to your middle finger) is detected and penalized as an error.
 
 ### 2. Zero-latency design via asynchronous post-session analysis
-No frame-by-frame hand-tracking inference runs while you're actually typing — that would introduce jitter into your typing rhythm. Instead, a session only records the video feed and keystroke timestamps in real time. Once the session ends, video decoding and finger-form analysis run asynchronously in the background (Web Workers + WebCodecs API).
+No frame-by-frame hand-tracking inference runs while you're actually typing — that would introduce jitter into your typing rhythm. Instead, a session only records the video feed and keystroke timestamps in real time. Once the session ends, the recording is analyzed asynchronously: frames are taken from `<video>` playback with `requestVideoFrameCallback` (`requestAnimationFrame` where it is unavailable) and inferred by MediaPipe in a Web Worker.
 
 ### 3. Homography-based keyboard calibration
 A projective transformation (DLT / homography matrix) mathematically corrects for your camera's angle and the keyboard's physical placement. Calibration captures your eight home-row fingers, then a few designated keys one at a time (split layouts add the index keys on the top and number rows and a thumb key per hand). Each capture runs after a 3-second countdown, takes the median of about a second of video, and is retried if your fingers moved. The completion screen shows the per-key error in key units, warns above 0.3U with an option to recapture the worst key, and the statistics are saved with the exported session.
@@ -39,6 +39,42 @@ Pair a phone as a second (overhead) camera feed via WebRTC, using a QR code to e
 
 ### 7. English / Japanese UI, auto-detected
 The UI language is detected from your browser's language settings on first load (with a manual EN/JA toggle in the navbar for testing or personal preference, persisted in `localStorage`). Practice content adapts too: the beginner and programmer drills have English-equivalent word sets, while the plant-taxonomy drill stays Japanese since it's inherently kana vocabulary.
+
+---
+
+## 🌐 Supported browsers
+
+Only observed results are listed. Both columns were checked on 2026-12-23 on Linux with a fake camera, not on real hardware.
+
+| Feature | Chrome / Edge | Firefox | Safari |
+| --- | --- | --- | --- |
+| Camera | Works (Chrome for Testing 160, fake device) | Works (Firefox 159, fake device) | not verified (#17) |
+| Calibration | Model loads and hands are detected; the capture steps were not run (Chrome for Testing 160) | not verified (#17) ¹ | not verified (#17) |
+| Recording (format) | WebM, VP8 (Chrome for Testing 160) | WebM, VP8 (Firefox 159) | not verified (#17) |
+| Offline analysis | Works (Chrome for Testing 160) | not verified (#17) ¹ | not verified (#17) |
+| Realtime mode | Works (Chrome for Testing 160) | not verified (#17) ¹ | not verified (#17) |
+
+Edge itself has not been tested.
+
+¹ In a software-rendered test environment (Firefox 159 under Xvfb) hand detection failed. That says nothing certain about real hardware.
+
+---
+
+## 🔒 Data handling
+
+**What is not uploaded:** video and keystrokes are never uploaded to a server. With phone pairing, video goes directly from the phone to the PC over WebRTC. Files you export or save for later stay on your device; a saved pending session contains the webcam video and the keys you typed.
+
+**What your browser does contact:** these third parties see your IP address and user agent.
+
+| Host | Purpose |
+| --- | --- |
+| jsDelivr (`cdn.jsdelivr.net`) | MediaPipe WASM |
+| Google Storage (`storage.googleapis.com`) | Hand-tracking model |
+| Google STUN (`stun.l.google.com`, `stun1.l.google.com`) | Phone pairing only |
+
+The live demo is served by GitHub Pages. The first run needs network access to the hosts above; later runs can use the PWA cache.
+
+**What is kept in `localStorage`:** the calibration (including a custom layout), language, analysis mode, practice category, and the last analysis performance profile.
 
 ---
 
@@ -59,7 +95,7 @@ The UI language is detected from your browser's language settings on first load 
 
 ### Requirements
 * Node.js 26.14.0 (LTS) and npm 12.2.3, matching CI and Pages. See `.node-version` and `package.json`.
-* A Chromium-based browser (Chrome/Edge) is recommended — MediaPipe Tasks Vision and the WebCodecs API used for offline analysis have the most complete support there.
+* A Chromium-based browser (Chrome/Edge) is recommended, as it is the main development target. WebGL2 is required for hand tracking. The app checks the features it needs at startup.
 * A webcam, and (for calibration/typing sessions) HTTPS or `localhost` — browsers only grant camera access in secure contexts.
 
 ### Setup

@@ -60,17 +60,28 @@ export function useCameraSource(
     if (source !== 'remote') return;
 
     let cancelled = false;
-    const pc = createPeerConnection();
+    let pc: RTCPeerConnection;
+    try {
+      pc = createPeerConnection();
+    } catch (err) {
+      // WebRTC が無い/無効な環境では effect の例外で画面ごと壊れないようにする。
+      console.error('Failed to create peer connection:', err);
+      /* eslint-disable react-hooks/set-state-in-effect */
+      setRemoteStatus('failed');
+      setRemoteError(err instanceof Error ? err.message : 'WebRTC is unavailable.');
+      setOffer(null);
+      setRemoteStream(null);
+      /* eslint-enable react-hooks/set-state-in-effect */
+      return;
+    }
     pcRef.current = pc;
     // この effect は source / restartNonce 変化時にのみ走り、WebRTC という外部システムの
     // セットアップを行う (React 公式が許可する「外部システムへの購読開始」ケース)。
     // 毎レンダーでは走らないため cascading render の懸念はない。
-    /* eslint-disable react-hooks/set-state-in-effect */
     setRemoteStatus('offering');
     setRemoteError(null);
     setOffer(null);
     setRemoteStream(null);
-    /* eslint-enable react-hooks/set-state-in-effect */
 
     pc.ontrack = (e) => {
       if (cancelled) return;
