@@ -428,3 +428,17 @@
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+.analysis-coverage {
+  margin: 0;
+  color: #888;
+  font-size: 0.85rem;
+}
+
+.analysis-coverage.is-partial {
+  color: #ffb84d;
+  background: rgba(255, 184, 77, 0.1);
+  border: 1px solid #ffb84d;
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+}

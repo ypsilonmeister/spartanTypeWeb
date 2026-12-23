@@ -535,3 +535,64 @@ describe('progress', () => {
     expect(estimates().at(-1)).toBe(1000);
   });
 });
+
+describe('analysis coverage', () => {
+  const coverage = (onComplete: Mock<(data: SessionData) => void>) =>
+    onComplete.mock.calls[0][0].analysisCoverage;
+
+  it('counts every keystroke of an analyzed frame, with or without hands', async () => {
+    const { onComplete } = start([['KeyA', 100], ['KeyA', 100], ['KeyA', 400]]);
+    await reply(false);
+    present(100);
+    present(400);
+    worker.emit(result('full', 100, 100, KEY_A));
+    worker.emit(result('full', 400));
+    source.onEnded();
+    expect(coverage(onComplete)).toEqual({ totalKeystrokes: 3, processedKeystrokes: 3 });
+  });
+
+  it('leaves unreached keystrokes out', async () => {
+    const { onComplete } = start([['KeyA', 100], ['KeyA', 5000]]);
+    await reply();
+    present(100);
+    worker.emit(result('expected', 100, 100, KEY_A));
+    source.onEnded();
+    expect(coverage(onComplete)).toEqual({ totalKeystrokes: 2, processedKeystrokes: 1 });
+  });
+
+  it('counts a frame that fell back to the other hand once', async () => {
+    const { onComplete } = start();
+    await reply();
+    present(100);
+    worker.emit(result('expected', 100));
+    worker.emit(result('other', 100, 100, KEY_A));
+    source.onEnded();
+    expect(coverage(onComplete)).toEqual({ totalKeystrokes: 1, processedKeystrokes: 1 });
+  });
+
+  it('does not count a failed detection', async () => {
+    const { onComplete } = start();
+    await reply();
+    present(100);
+    worker.emit({ type: 'DETECT_ERROR', error: 'boom', timestamp: 100, requestId: 'expected' });
+    source.onEnded();
+    expect(coverage(onComplete)).toEqual({ totalKeystrokes: 1, processedKeystrokes: 0 });
+  });
+
+  it('does not count a frame still pending at the finalize timeout', async () => {
+    const { onComplete } = start();
+    await reply();
+    present(100);
+    source.onEnded();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(coverage(onComplete)).toEqual({ totalKeystrokes: 1, processedKeystrokes: 0 });
+  });
+
+  it('reports interruption and recovery as statuses', async () => {
+    start();
+    await reply();
+    source.onInterrupted?.();
+    source.onResumed?.();
+    expect(onProgress.mock.calls.flatMap(([p]) => p.status ?? []).slice(-2)).toEqual(['paused', 'analyzing']);
+  });
+});

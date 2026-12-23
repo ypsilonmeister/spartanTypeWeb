@@ -82,7 +82,7 @@ interface PendingCrop {
   expectedHands: HandData[] | null;
 }
 
-export type OfflineAnalysisStatus = 'preparing' | 'analyzing' | 'finalizing';
+export type OfflineAnalysisStatus = 'preparing' | 'analyzing' | 'paused' | 'finalizing';
 
 export interface OfflineAnalysisProgress {
   progress?: number;
@@ -91,8 +91,9 @@ export interface OfflineAnalysisProgress {
   remainingMs?: number | null;
 }
 
-/** Inference bookkeeping of one captured frame, for the ETA. */
+/** Inference bookkeeping of one captured frame, for the ETA and the coverage. */
 interface FrameWork {
+  keystrokeIndices: number[];
   targets: number;
   inferenceMs: number;
   sentAt: number;
@@ -190,6 +191,8 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
   let settledTargets = 0;
   let timedTargets = 0;
   let timedInferenceMs = 0;
+  // Keystrokes whose frame was actually analyzed (a frame without hands counts).
+  const processedKeystrokes = new Set<number>();
   let settleOptions: ((ok: boolean) => void) | null = null;
 
   const closePendingBitmaps = () => {
@@ -227,6 +230,7 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
       finalizeTimer = null;
     }
     closePendingBitmaps();
+    frameWork.clear();
     restoreWorkerOptions();
   };
 
@@ -302,7 +306,14 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
       labels: null,
     });
     completed = true;
-    onComplete({ ...parsed, ...offsetField });
+    onComplete({
+      ...parsed,
+      ...offsetField,
+      analysisCoverage: {
+        totalKeystrokes: unanalyzedData.keystrokes.length,
+        processedKeystrokes: processedKeystrokes.size,
+      },
+    });
   };
 
   const sentKey = (timestamp: number, region: string) => `${timestamp}|${region}`;
@@ -342,13 +353,14 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
     });
   };
 
-  /** The frame needs no more inference. `timed` is false after an error. */
-  const settleFrame = (timestamp: number, timed: boolean) => {
+  /** The frame needs no more inference. `analyzed` is false after an error. */
+  const settleFrame = (timestamp: number, analyzed: boolean) => {
     const work = frameWork.get(timestamp);
     if (!work) return;
     frameWork.delete(timestamp);
     settledTargets += work.targets;
-    if (timed) {
+    if (analyzed) {
+      for (const index of work.keystrokeIndices) processedKeystrokes.add(index);
       timedTargets += work.targets;
       timedInferenceMs += work.inferenceMs;
     }
@@ -518,6 +530,7 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
       const capturedBefore = frameTargets.stats().captured;
       const keystrokeIndices = frameTargets.markCaptured(sessionMs);
       frameWork.set(timestampMs, {
+        keystrokeIndices,
         targets: frameTargets.stats().captured - capturedBefore,
         inferenceMs: 0,
         sentAt: performance.now(),
@@ -535,6 +548,8 @@ export function runOfflineAnalysis(options: OfflineAnalysisOptions): OfflineAnal
       postDetect(image, timestamp, regionId);
     },
     onProgress: (progress) => onProgress({ progress, remainingMs: remainingMs() }),
+    onInterrupted: () => onProgress({ status: 'paused' }),
+    onResumed: () => onProgress({ status: 'analyzing' }),
     onLoaded: (width, height, duration) => {
       console.log(
         `[Analysis] Video metadata loaded. Resolution: ${width}x${height}, Duration: ${duration.toFixed(2)}s`

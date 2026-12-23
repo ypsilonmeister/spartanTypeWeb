@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ScoreSummary } from '../ScoreSummary';
+import { AnalysisCoverageNotice } from '../AnalysisCoverageNotice';
 import { KeyboardHeatmap } from '../KeyboardHeatmap';
 import { HabitAnalyzer } from '../HabitAnalyzer';
 import { LAYOUT_PRESETS } from '../../../assets/layoutTemplates';
 import { parseKLE } from '../../../utils/kleParser';
 import { summarizeKeystrokes } from '../../../domain/keystrokeStats';
 import type { KeyboardLayout } from '../../../types/kle';
-import type { KeystrokeLog } from '../../../types/session';
+import type { AnalysisCoverage, KeystrokeLog } from '../../../types/session';
 
 vi.mock('../../../hooks/useLanguage', () => ({ useLanguage: () => ({ t: (key: string) => key }) }));
 
@@ -89,4 +90,30 @@ describe('KeyboardHeatmap on the JIS preset', () => {
   it('marks only one Shift for ShiftLeft', () => {
     expect(marked('ShiftLeft')).toEqual(['Shift']);
   });
+});
+
+describe('AnalysisCoverageNotice', () => {
+  const notice = (processedKeystrokes: unknown, totalKeystrokes: unknown) =>
+    renderToStaticMarkup(
+      <AnalysisCoverageNotice
+        coverage={{ processedKeystrokes, totalKeystrokes } as AnalysisCoverage}
+      />
+    );
+
+  it('is subdued when every keystroke was processed', () => {
+    const html = notice(3, 3);
+    expect(html).toContain('dashboard.coverage<');
+    expect(html).not.toContain('role="status"');
+  });
+
+  it.each([2, 0])('announces a partial result (%d of 3)', (processed) => {
+    expect(notice(processed, 3)).toMatch(/is-partial" role="status">dashboard\.coveragePartial/);
+  });
+
+  it.each([[0, 0], [-1, 3], [1, -3], [Number.NaN, 3], ['1', 3], [1.5, 3], [4, 3]])(
+    'renders nothing for %s of %s',
+    (processed, total) => {
+      expect(notice(processed, total)).toBe('');
+    }
+  );
 });

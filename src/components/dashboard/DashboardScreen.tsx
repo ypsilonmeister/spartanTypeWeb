@@ -8,6 +8,7 @@ import { isSameLayout, parseSessionData } from '../../domain/sessionFile';
 import { downloadBlob } from '../../infra/download';
 import { useLanguage } from '../../hooks/useLanguage';
 import { ScoreSummary } from './ScoreSummary';
+import { AnalysisCoverageNotice } from './AnalysisCoverageNotice';
 import { HabitAnalyzer } from './HabitAnalyzer';
 import { KeyboardHeatmap } from './KeyboardHeatmap';
 import { GrowthTreeCanvas } from '../tree/GrowthTreeCanvas';
@@ -191,6 +192,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       {stats && (
         <div className="dashboard-content">
+          {sessionData?.analysisCoverage && (
+            <AnalysisCoverageNotice coverage={sessionData.analysisCoverage} />
+          )}
           <div className="dashboard-main-grid">
             {/* Left side: scores and habits */}
             <div className="dashboard-summary-column">
